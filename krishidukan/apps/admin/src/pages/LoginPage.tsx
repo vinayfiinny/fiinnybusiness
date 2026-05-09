@@ -1,32 +1,30 @@
 import { useAuth } from '../contexts/AuthContext';
 import { IS_DEMO } from '../demoMode';
+import { Sprout } from 'lucide-react';
 
 export function LoginPage() {
   const { login } = useAuth();
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0f172a' }}>
-      <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: 12, padding: '40px 48px', textAlign: 'center', width: 380 }}>
-        <div style={{ fontSize: 36, marginBottom: 8 }}>🌾</div>
-        <h1 style={{ fontSize: 24, fontWeight: 700, color: '#f1f5f9', marginBottom: 4 }}>KrishiDukan</h1>
-        <p style={{ color: '#64748b', fontSize: 13, marginBottom: 32 }}>Admin Portal</p>
+    <div className="min-h-screen flex items-center justify-center bg-surface">
+      <div className="bg-white border border-surface-container rounded-3xl p-10 text-center w-96 shadow-ambient">
+        <div className="w-16 h-16 bg-primary rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg">
+          <Sprout className="w-8 h-8 text-white" />
+        </div>
+        <h1 className="text-2xl font-bold text-on-surface mb-1 tracking-tight">Krishidukan</h1>
+        <p className="text-on-surface-variant text-sm mb-8 font-medium">Admin Portal</p>
+
         {IS_DEMO && (
-          <div style={{ background: '#422006', border: '1px solid #f59e0b40', borderRadius: 8, padding: '10px 14px', marginBottom: 20, textAlign: 'left' }}>
-            <p style={{ color: '#fbbf24', fontSize: 12, fontWeight: 600, marginBottom: 2 }}>Demo Mode</p>
-            <p style={{ color: '#94a3b8', fontSize: 11, lineHeight: 1.5 }}>
-              Backend & Firebase not configured. Click below to enter with mock data.
-            </p>
+          <div className="bg-harvest/10 border border-harvest/20 rounded-2xl p-4 mb-6 text-left">
+            <p className="text-harvest text-xs font-black uppercase tracking-widest mb-1">Demo Mode</p>
+            <p className="text-on-surface-variant text-xs leading-relaxed">Backend & Firebase not configured. Click below to enter with mock data.</p>
           </div>
         )}
-        <button
-          onClick={() => void login()}
-          style={{
-            width: '100%', padding: '12px 20px', background: '#22c55e', color: '#0f172a',
-            border: 'none', borderRadius: 8, fontSize: 15, fontWeight: 600, cursor: 'pointer',
-          }}
-        >
+
+        <button onClick={() => void login()}
+          className="w-full py-3 bg-primary text-white font-bold rounded-2xl text-sm hover:bg-primary-container transition-colors shadow-lg shadow-primary/20">
           {IS_DEMO ? 'Enter Demo' : 'Sign in with Google'}
         </button>
-        <p style={{ color: '#475569', fontSize: 11, marginTop: 20 }}>
+        <p className="text-on-surface-variant text-xs mt-5">
           {IS_DEMO ? 'Set VITE_FIREBASE_API_KEY to use real auth.' : 'Access restricted to authorized admin accounts only.'}
         </p>
       </div>
