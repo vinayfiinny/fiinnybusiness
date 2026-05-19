@@ -1,12 +1,11 @@
-"use client";
-
-import { useState } from "react";
-import { AlertTriangle, Check, Loader2, PackagePlus, Trash2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, Check, Loader2, PackagePlus, Search, Trash2, X } from "lucide-react";
 import {
   bulkAssignProductsToRetailer,
   removeProductAssignment,
 } from "../../_lib/product-assignment-firestore";
 import { canAssignSeat } from "../../_lib/subscriptions-firestore";
+import { fetchAllMarketplaceProducts } from "../../../firebase";
 import type { ManufacturerRetailerRow } from "../../_types/manufacturer-retailers";
 import type { RetailerSeatListing, Subscription } from "../../_types/subscriptions";
 import type { MarketplaceProduct } from "../../../../types/product";
@@ -15,7 +14,7 @@ type AssignProductModalProps = {
   manufacturerId: string;
   manufacturerName: string;
   retailer: ManufacturerRetailerRow;
-  products: MarketplaceProduct[];
+  products: MarketplaceProduct[]; // This is still used for "Your Products"
   subs: Subscription[];
   seatListings: RetailerSeatListing[];
   onAssigned: () => Promise<void>;
@@ -50,11 +49,35 @@ export function AssignProductModal({
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [marketplaceProducts, setMarketplaceProducts] = useState<MarketplaceProduct[]>([]);
+  const [loadingMarketplace, setLoadingMarketplace] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeTab, setActiveTab] = useState<"own" | "marketplace">("own");
+
+  useEffect(() => {
+    if (activeTab === "marketplace" && marketplaceProducts.length === 0) {
+      setLoadingMarketplace(true);
+      fetchAllMarketplaceProducts()
+        .then(setMarketplaceProducts)
+        .catch(() => {})
+        .finally(() => setLoadingMarketplace(false));
+    }
+  }, [activeTab, marketplaceProducts.length]);
+
   const hasSeats = canAssignSeat(subs, seatListings);
 
   const manufacturerProducts = products.filter(
     (p) => p.ownerId === manufacturerId && p.ownerType === "manufacturer",
   );
+
+  const filteredMarketplace = marketplaceProducts.filter(p => 
+    p.ownerId !== manufacturerId && 
+    p.name.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const displayProducts = activeTab === "own" 
+    ? manufacturerProducts.filter(p => p.name.toLowerCase().includes(searchQuery.toLowerCase()))
+    : filteredMarketplace;
 
   const toggleSelect = (productId: string) => {
     setSelected((prev) => {
@@ -73,6 +96,12 @@ export function AssignProductModal({
     setError(null);
     setSubmitting(true);
     try {
+      console.log("Starting bulk assignment...", {
+        manufacturerId,
+        retailerDocId: retailer.retailerDocId,
+        retailerId: retailer.retailerId,
+        productIds: Array.from(selected),
+      });
       await bulkAssignProductsToRetailer({
         manufacturerId,
         retailerDocId: retailer.retailerDocId,
@@ -83,14 +112,19 @@ export function AssignProductModal({
       // Fire-and-forget: notify retailer by email about the new product assignment
       const retailerEmail = retailer.retailerEmail?.trim().toLowerCase();
       if (retailerEmail) {
-        const assignedProduct = manufacturerProducts.find((p) => p.id === selectedProductId);
+        const firstSelectedId = Array.from(selected)[0];
+        const allAvailable = [...manufacturerProducts, ...marketplaceProducts];
+        const assignedProduct = allAvailable.find((p) => p.id === firstSelectedId);
+        const productLabel = selected.size > 1
+          ? `${assignedProduct?.name ?? "a product"} and ${selected.size - 1} more`
+          : (assignedProduct?.name ?? "a new product");
         fetch("/api/email/product-assigned", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             retailerEmail,
             shopName: retailer.shopName || retailer.ownerName,
-            productName: assignedProduct?.name ?? "a new product",
+            productName: productLabel,
             manufacturerName,
             signupLink: process.env.NEXT_PUBLIC_BASE_URL ?? "/",
           }),
@@ -99,6 +133,7 @@ export function AssignProductModal({
 
       await onAssigned();
     } catch (e) {
+      console.error("Assignment error details:", e);
       setError(e instanceof Error ? e.message : "Failed to assign products.");
       setSubmitting(false);
     }
@@ -149,6 +184,38 @@ export function AssignProductModal({
           </button>
         </div>
 
+        {/* Tabs */}
+        <div className="flex border-b border-outline-variant/20 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveTab("own")}
+            className={`flex-1 py-2.5 text-xs font-bold uppercase tracking-widest transition-all ${activeTab === "own" ? "text-primary border-b-2 border-primary" : "text-on-surface-variant"}`}
+          >
+            Your Products
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("marketplace")}
+            className={`flex-1 py-2.5 text-xs font-bold uppercase tracking-widest transition-all ${activeTab === "marketplace" ? "text-primary border-b-2 border-primary" : "text-on-surface-variant"}`}
+          >
+            Marketplace
+          </button>
+        </div>
+
+        {/* Search Bar */}
+        <div className="px-5 pt-4 shrink-0">
+          <div className="flex items-center gap-2 rounded-xl border border-outline-variant/40 bg-surface-container-low px-3 py-2">
+            <Search className="h-4 w-4 text-outline shrink-0" />
+            <input
+              type="text"
+              placeholder={`Search ${activeTab === "own" ? "your" : "marketplace"} products…`}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="flex-1 bg-transparent border-none focus:ring-0 text-sm text-on-surface placeholder-on-surface-variant"
+            />
+          </div>
+        </div>
+
         {/* Body */}
         {!hasSeats && assignedMfrProductIds.size === 0 ? (
           <div className="flex flex-col items-center gap-4 px-6 py-10 text-center">
@@ -168,11 +235,17 @@ export function AssignProductModal({
               Buy seats
             </a>
           </div>
-        ) : manufacturerProducts.length === 0 ? (
+        ) : loadingMarketplace ? (
+          <div className="flex justify-center py-20">
+            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          </div>
+        ) : displayProducts.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
-            <p className="font-semibold text-on-surface">No products yet</p>
+            <p className="font-semibold text-on-surface">No products found</p>
             <p className="text-sm text-on-surface-variant">
-              Add products to your catalogue before assigning them to retailers.
+              {activeTab === "own" 
+                ? "Add products to your catalogue before assigning them."
+                : "No products match your search in the marketplace."}
             </p>
           </div>
         ) : (
@@ -193,7 +266,7 @@ export function AssignProductModal({
             </p>
 
             <ul className="flex-1 overflow-y-auto divide-y divide-outline-variant/20 px-2 pb-2">
-              {manufacturerProducts.map((product) => {
+              {displayProducts.map((product) => {
                 const isAssigned = assignedMfrProductIds.has(product.id);
                 const isSelected = selected.has(product.id);
                 const isConfirmingRemove = confirmRemoveId === product.id;
@@ -294,6 +367,7 @@ export function AssignProductModal({
                         <p className="text-xs text-on-surface-variant">
                           {product.category}
                           {product.price ? ` · ₹${product.price}` : ""}
+                          {activeTab === "marketplace" && product.store && ` · from ${product.store}`}
                         </p>
                       </div>
                       <span

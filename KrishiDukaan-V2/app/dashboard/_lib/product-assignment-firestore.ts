@@ -104,6 +104,9 @@ export async function assignProductToRetailer(
   // 2. Inventory record — retailer manages stock; linked by retailerDocId pre-signup
   const inventoryRef = doc(collection(db, "inventory"));
   batch.set(inventoryRef, {
+    ownerId: retailerOwnerId,
+    ownerType: "retailer",
+    manufacturerId: input.manufacturerId,
     retailerDocId: input.retailerDocId,
     retailerId: input.retailerId ?? "",
     productId: retailerProductRef.id,
@@ -243,6 +246,7 @@ export async function bulkAssignProductsToRetailer(
     // 1. Product copy
     const retailerProductRef = doc(collection(db, "products"));
     batch.set(retailerProductRef, {
+      id: retailerProductRef.id,
       name: String(src.name ?? ""),
       category: String(src.category ?? ""),
       description: String(src.description ?? ""),
@@ -258,13 +262,25 @@ export async function bulkAssignProductsToRetailer(
       retailerDocId,
       retailerId: retailerId ?? "",
       source: "manufacturer_assigned",
-      createdAt: nowTs,
-      updatedAt: nowTs,
+      
+      // Market display fields
+      store: String(src.store || "Local Store"),
+      stock: "In Stock",
+      distance: "Nearby",
+      sellMode: src.sellMode === "online_delivery" ? "online_delivery" : "offline_store_only",
+      isOnline: src.isOnline === true || src.sellMode === "online_delivery",
+      
+      createdAt: now,
+      updatedAt: now,
     });
 
     // 2. Inventory record
     const inventoryRef = doc(collection(db, "inventory"));
     batch.set(inventoryRef, {
+      id: inventoryRef.id,
+      ownerId: retailerOwnerId,
+      ownerType: "retailer",
+      manufacturerId,
       retailerDocId,
       retailerId: retailerId ?? "",
       productId: retailerProductRef.id,
@@ -274,7 +290,7 @@ export async function bulkAssignProductsToRetailer(
       sellingPrice: typeof src.price === "number" ? src.price : 0,
       reorderThreshold: 5,
       isAvailable: false,
-      updatedAt: nowTs,
+      updatedAt: now,
     });
 
     // 3. Seat listing
@@ -291,11 +307,11 @@ export async function bulkAssignProductsToRetailer(
     });
 
     assigned.push(productId);
-  }
+    }
 
-  await batch.commit();
-  return { assigned, skipped, failed };
-}
+    await batch.commit();
+    return { assigned, skipped, failed };
+    }
 
 /** All assignment listings received by a retailer (assigned to them by manufacturers). */
 export async function fetchAssignmentsForRetailer(

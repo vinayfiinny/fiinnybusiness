@@ -109,6 +109,28 @@ export default function SubscriptionView({ user, role, onSuccess, onLogout }: Su
               console.warn('Continuing after non-blocking payment log error:', updateResult.paymentLogError);
             }
 
+            // Fire-and-forget subscription confirmation email
+            if (user.email) {
+              const now = new Date();
+              const expiry = new Date(now);
+              expiry.setMonth(expiry.getMonth() + 1);
+              fetch('/api/email/subscription-confirmation', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  userEmail: user.email,
+                  userName: user.displayName || '',
+                  seatsPurchased: verifyData.seatCount || seatCount,
+                  amountPaid: (verifyData.seatCount || seatCount) * 21,
+                  planName: 'Standard',
+                  startDate: now.toLocaleDateString('en-IN', { dateStyle: 'medium' }),
+                  expiryDate: expiry.toLocaleDateString('en-IN', { dateStyle: 'medium' }),
+                  razorpayPaymentId: paymentResponse.razorpay_payment_id,
+                  razorpayOrderId: paymentResponse.razorpay_order_id,
+                }),
+              }).catch(() => {/* email failure is non-fatal */});
+            }
+
             await onSuccess();
           } catch (err: any) {
             const latestProfile = await getUserProfile(user.uid);
@@ -235,7 +257,17 @@ export default function SubscriptionView({ user, role, onSuccess, onLogout }: Su
                       >
                         -
                       </button>
-                      <span className="text-sm md:text-base font-black w-7 md:w-8 text-center bg-white rounded-md h-7 md:h-8 flex items-center justify-center shadow-sm text-on-surface border border-outline-variant/10">{seatCount}</span>
+                      <input
+                        type="number"
+                        min="1"
+                        value={seatCount}
+                        onChange={(e) => {
+                          const val = parseInt(e.target.value);
+                          if (!isNaN(val)) setSeatCount(Math.max(1, val));
+                          else setSeatCount(1);
+                        }}
+                        className="text-sm md:text-base font-black w-12 md:w-16 text-center bg-white rounded-md h-7 md:h-8 flex items-center justify-center shadow-sm text-on-surface border border-outline-variant/10 focus:outline-none focus:ring-1 focus:ring-primary [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
                       <button 
                         onClick={() => setSeatCount(seatCount + 1)}
                         className="w-7 h-7 md:w-8 md:h-8 rounded-md flex items-center justify-center hover:bg-white hover:shadow-sm transition-all text-on-surface text-sm"
