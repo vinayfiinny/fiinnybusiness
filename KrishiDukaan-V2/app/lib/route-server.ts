@@ -92,7 +92,13 @@ export async function resolveSellerAccount(phone: string): Promise<SellerAccount
       phone: key,
       collection,
       shopName: String(d.shopName ?? d.businessName ?? d.storeName ?? d.name ?? "").trim(),
-      email: (d.email ? String(d.email).trim() : null) || null,
+      // The admin's "edit user" screen writes email to users/{phone}, so a
+      // seller whose role doc has none must still be found through the other
+      // docs, not reported as missing an email.
+      email:
+        [d, userSnap.data(), ...roleSnaps.map((r) => r.data())]
+          .map((x) => (x?.email ? String(x.email).trim() : ""))
+          .find(Boolean) || null,
       razorpayAccountId: (d.razorpayAccountId ? String(d.razorpayAccountId) : null) || null,
       routeStatus: (d.routeStatus ? String(d.routeStatus) : null) || null,
       data: d,

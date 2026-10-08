@@ -136,6 +136,15 @@ export async function POST(req: NextRequest) {
       // required.") and a "+" anywhere in reference_id ("The code format is
       // invalid."), so street2 falls back to the city (never blank) and the
       // reference id is digits only with a prefix.
+      // Characters 3-12 of a GSTIN are the holder's PAN, so a seller with a
+      // valid GSTIN needs no separate PAN to be asked for.
+      const gstin = String(seller.data.gstin ?? "").trim().toUpperCase();
+      const gstValid = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin);
+      const legalInfo: { gst?: string; pan?: string } | null = gstValid
+        ? { gst: gstin, pan: gstin.slice(2, 12) }
+        : gstin
+          ? { gst: gstin }
+          : null;
       const account = await razorpayClient.accounts.create({
         email,
         phone: `+${digits}`,
@@ -158,7 +167,7 @@ export async function POST(req: NextRequest) {
             },
           },
         },
-        ...(seller.data.gstin ? { legal_info: { gst: String(seller.data.gstin) } } : {}),
+        ...(legalInfo ? { legal_info: legalInfo } : {}),
       } as never);
       accountId = (account as { id: string }).id;
 
