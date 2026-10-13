@@ -26,6 +26,9 @@ import {
   query,
   where,
   limit,
+  orderBy,
+  startAfter,
+  documentId,
 } from "firebase/firestore/lite";
 import { getClientDb } from "../firebase-client-server";
 import { STORE_DIRECTORY, sourcesFromDirectory } from "../store-directory";
@@ -535,52 +538,78 @@ export async function resolveStore(
 
 // ─── Products stocked by a store ────────────────────────────────────────────
 
+export const STORE_PAGE_SIZE = 24;
+// A page can shrink after the image / product-page checks below; read a few
+// more rounds rather than show a short page while more products exist.
+const STORE_MAX_ROUNDS = 3;
+
+export type StoreProductsPage = {
+  products: StoreProduct[];
+  /** Last product doc id read; pass back as `after`. null when there is no more. */
+  nextCursor: string | null;
+};
+
+/** "+91XXXXXXXXXX" for any common form of an Indian mobile, else the input. */
+function storeOwnerKey(store: Pick<SeoStore, "phone" | "id">): string {
+  const raw = String(store.phone || store.id || "").trim();
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length === 10) return `+91${digits}`;
+  if (digits.length === 12 && digits.startsWith("91")) return `+${digits}`;
+  return raw;
+}
+
 /**
- * Products a store stocks.
+ * One page of the products a store stocks, in a stable order, with a cursor
+ * for "Load more". There is no overall cap: a shop with 40 products shows all
+ * 40 as the visitor pages through them.
  *
  * Read straight off products/, NOT inventory/. inventory is auth-gated
- * (firestore.rules: `allow read: if isAdmin() || teamHas('inventory') ||
- * (isAuthed() && …)`) so an unauthenticated server render gets
- * permission-denied, whereas products/ is `allow read: if true` and already
- * carries ownerPhone/ownerId on every doc.
+ * (firestore.rules) so an unauthenticated server render gets
+ * permission-denied, whereas products/ is `allow read: if true`.
  *
- * Each row links to the CANONICAL product page, never to the seller's own copy.
- * A retailer's stock rows are copies (source: retailer_inventory_copy /
- * manufacturer_assigned / admin_assigned) and products-server deliberately keeps
- * copies out of the index — linking to one would point at a duplicate of a page
- * that already exists. manufacturerProductId / originalProductId is the original.
+ * One query on ownerPhone. That only finds every product because the
+ * normalizeProductOwnerOnWrite trigger (functions/src/marketplace/owner-fields.ts)
+ * fills ownerPhone on every product, whichever app wrote it. This page used to
+ * query ownerPhone and ownerId with limit(80) each and then show at most 24.
+ *
+ * Each row links to the CANONICAL product page, never to the seller's own copy:
+ * a retailer's stock rows are copies, and products-server keeps copies out of
+ * the index. manufacturerProductId / originalProductId is the original.
  */
-export async function getStoreProducts(
-  store: SeoStore,
-  max = 24,
-): Promise<StoreProduct[]> {
-  const key = store.phone || store.id;
-  if (!key) return [];
-  try {
-    const db = getClientDb();
-    const [byPhone, byOwner] = await Promise.all([
-      getDocs(
-        query(collection(db, "products"), where("ownerPhone", "==", key), limit(80)),
-      ).catch(() => null),
-      getDocs(
-        query(collection(db, "products"), where("ownerId", "==", key), limit(80)),
-      ).catch(() => null),
-    ]);
+export async function getStoreProductsPage(
+  store: Pick<SeoStore, "phone" | "id">,
+  after?: string | null,
+): Promise<StoreProductsPage> {
+  const key = storeOwnerKey(store);
+  if (!key) return { products: [], nextCursor: null };
+  const db = getClientDb();
+  const products: StoreProduct[] = [];
+  const seen = new Set<string>();
+  let cursor = after || null;
+  let exhausted = false;
 
-    const byCanonicalId = new Map<string, StoreProduct>();
-    for (const snap of [byPhone, byOwner]) {
-      for (const d of snap?.docs ?? []) {
+  try {
+    for (let round = 0; round < STORE_MAX_ROUNDS && products.length < STORE_PAGE_SIZE && !exhausted; round++) {
+      const base = query(
+        collection(db, "products"),
+        where("ownerPhone", "==", key),
+        where("isActive", "==", true),
+        orderBy(documentId()),
+      );
+      const snap = await getDocs(
+        cursor ? query(base, startAfter(cursor), limit(STORE_PAGE_SIZE)) : query(base, limit(STORE_PAGE_SIZE)),
+      );
+      const candidates: StoreProduct[] = [];
+      for (const d of snap.docs) {
         const data = d.data() as Record<string, unknown>;
-        if (data.isActive === false) continue;
         const name = str(data.name);
         const image = str(data.image);
         if (!name || !image) continue;
-
         const canonicalId =
           str(data.manufacturerProductId) || str(data.originalProductId) || d.id;
-        if (byCanonicalId.has(canonicalId)) continue;
-
-        byCanonicalId.set(canonicalId, {
+        if (seen.has(canonicalId)) continue;
+        seen.add(canonicalId);
+        candidates.push({
           id: canonicalId,
           name,
           image,
@@ -588,21 +617,17 @@ export async function getStoreProducts(
           slug: buildProductSlug(name, canonicalId),
         });
       }
+      // Each card links to /products/{slug} of the canonical doc, which may not
+      // have a page (inactive, deleted, or itself a copy). Checking keeps the
+      // grid free of 404s; it fails open, so a Firestore hiccup shows products.
+      const servable = await filterServableProductIds(candidates.map((p) => p.id));
+      products.push(...candidates.filter((p) => servable.has(p.id)));
+      if (snap.docs.length > 0) cursor = snap.docs[snap.docs.length - 1]!.id;
+      if (snap.docs.length < STORE_PAGE_SIZE) exhausted = true;
     }
-
-    const candidates = Array.from(byCanonicalId.values())
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .slice(0, max);
-
-    // Each card links to /products/{slug}, but the doc scanned above is the
-    // SELLER's copy — the canonicalId it points at is a different document and
-    // may not have a product page (inactive, or itself a copy). Checking the
-    // ids we are about to link keeps this grid free of 404s; it fails open, so
-    // a Firestore hiccup shows the products rather than an empty store page.
-    const servable = await filterServableProductIds(candidates.map((p) => p.id));
-    return candidates.filter((p) => servable.has(p.id));
+    return { products, nextCursor: exhausted ? null : cursor };
   } catch (err) {
-    console.warn("[stores-server] getStoreProducts failed:", err);
-    return [];
+    console.warn("[stores-server] getStoreProductsPage failed:", err);
+    return { products, nextCursor: null };
   }
 }

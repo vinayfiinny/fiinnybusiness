@@ -30,6 +30,10 @@ export interface BrandViewProps {
    */
   marketProducts?: MarketplaceProduct[];
   retailers?: BrandRetailerSummary[];
+  /** Real number of products the brand has (the grid starts with one page). */
+  totalProducts?: number;
+  /** Cursor for the next page; null/undefined when everything is already shown. */
+  nextCursor?: string | null;
   onProductClick?: (id: string) => void;
   onFindNearYou?: () => void;
 }
@@ -336,6 +340,8 @@ export default function BrandView({
   products,
   marketProducts = [],
   retailers = [],
+  totalProducts,
+  nextCursor = null,
   onProductClick,
   onFindNearYou,
 }: BrandViewProps) {
@@ -349,9 +355,46 @@ export default function BrandView({
   // The server now assembles the merged marketplace cards for exactly this
   // brand's products (bounded to the manufacturer, no full-catalogue read) and
   // passes them in. Key them by name — how that pipeline dedupes across sellers.
+  // "Load more": the page ships the first dozen products; the rest are fetched
+  // a page at a time from /api/brand/products only when the visitor asks.
+  const [extraProducts, setExtraProducts] = useState<BrandProductSummary[]>([]);
+  const [extraMarket, setExtraMarket] = useState<MarketplaceProduct[]>([]);
+  const [cursor, setCursor] = useState<string | null>(nextCursor);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
+
+  const allProducts = useMemo(() => {
+    const seen = new Set<string>();
+    return [...products, ...extraProducts].filter((p) => !seen.has(p.id) && !!seen.add(p.id));
+  }, [products, extraProducts]);
+
+  const loadMore = async () => {
+    if (!cursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadMoreError(false);
+    try {
+      const res = await fetch(
+        `/api/brand/products?phone=${encodeURIComponent(brand.phone)}&after=${encodeURIComponent(cursor)}`,
+      );
+      if (!res.ok) throw new Error(String(res.status));
+      const data = (await res.json()) as {
+        products: BrandProductSummary[];
+        marketProducts: MarketplaceProduct[];
+        nextCursor: string | null;
+      };
+      setExtraProducts((prev) => [...prev, ...data.products]);
+      setExtraMarket((prev) => [...prev, ...data.marketProducts]);
+      setCursor(data.nextCursor);
+    } catch {
+      setLoadMoreError(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const marketByName = useMemo(
-    () => new Map(marketProducts.map((p) => [p.name.toLowerCase().trim(), p])),
-    [marketProducts],
+    () => new Map([...marketProducts, ...extraMarket].map((p) => [p.name.toLowerCase().trim(), p])),
+    [marketProducts, extraMarket],
   );
 
   useEffect(() => {
@@ -586,7 +629,7 @@ export default function BrandView({
             )}
             <div className="grid grid-cols-3 pb-4 border-b border-white/15">
               {[
-                { value: products.length.toString(), label: 'Products' },
+                { value: String(totalProducts ?? allProducts.length), label: 'Products' },
                 { value: retailers.length > 0 ? retailers.length.toString() : '—', label: 'Retailers' },
                 { value: brand.establishedYear ? String(new Date().getFullYear() - parseInt(brand.establishedYear, 10)) + '+' : '—', label: 'Years' },
               ].map(({ value, label }, i) => (
@@ -705,7 +748,7 @@ export default function BrandView({
       )}
 
       {/* ── Products Section ─────────────────────────────────────────────────── */}
-      {products.length > 0 && (
+      {allProducts.length > 0 && (
         <section id="brand-products" className="bg-surface-container-low">
           <div className="max-w-7xl mx-auto w-full px-4 md:px-10 py-10 flex flex-col gap-5">
             <div className="flex items-center justify-between">
@@ -720,8 +763,8 @@ export default function BrandView({
                 </button>
               )}
             </div>
-            <div className={`grid gap-3 md:gap-5 ${products.length <= 3 ? 'grid-cols-3' : 'grid-cols-2 md:grid-cols-3'}`}>
-              {products.map((p) => (
+            <div className={`grid gap-3 md:gap-5 ${allProducts.length <= 3 ? 'grid-cols-3' : 'grid-cols-2 md:grid-cols-3'}`}>
+              {allProducts.map((p) => (
                 <ProductCard
                   key={p.id}
                   product={p}
@@ -735,6 +778,20 @@ export default function BrandView({
                 />
               ))}
             </div>
+            {cursor && (
+              <div className="flex flex-col items-center gap-2 pt-2">
+                <button
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                  className="px-6 py-2.5 rounded-full bg-primary text-white text-sm font-bold disabled:opacity-60"
+                >
+                  {loadingMore ? 'Loading…' : 'Load more products'}
+                </button>
+                {loadMoreError && (
+                  <p className="text-xs text-error">Could not load more. Please try again.</p>
+                )}
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -779,8 +836,8 @@ export default function BrandView({
           <div>
             <h3 className="text-xl font-bold text-white">Interested in {brand.businessName} products?</h3>
             <p className="text-white/60 text-sm mt-1">
-              {products.length > 0
-                ? `Find the nearest store carrying ${products.slice(0, 3).map((p) => p.name).join(', ')}${products.length > 3 ? ' & more' : ''}.`
+              {allProducts.length > 0
+                ? `Find the nearest store carrying ${allProducts.slice(0, 3).map((p) => p.name).join(', ')}${(totalProducts ?? allProducts.length) > 3 ? ' & more' : ''}.`
                 : 'Find the nearest store carrying our full product range.'}
             </p>
           </div>

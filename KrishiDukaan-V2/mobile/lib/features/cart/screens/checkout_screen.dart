@@ -915,6 +915,51 @@ class _ItemTile extends ConsumerWidget {
   final CartItemModel item;
   const _ItemTile({required this.item});
 
+  /// Removes this line from the order, with a one-tap Undo like the cart.
+  ///
+  /// Removing the LAST line empties the cart and this screen switches to
+  /// "Your cart is empty", so that case asks first instead of relying on
+  /// Undo. Payment can't be interrupted by this: while it is processing the
+  /// LoadingOverlay covers the whole screen and swallows taps.
+  Future<void> _remove(BuildContext context, WidgetRef ref) async {
+    final isLast = ref.read(cartProvider).length <= 1;
+    if (isLast) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Remove this product?'),
+          content: Text(
+              '${item.catalogName} is the only product in this order. Removing it will empty your cart.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Keep')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Remove')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    final removed = item;
+    ref
+        .read(cartProvider.notifier)
+        .removeItem(item.listingId, item.variantLabel);
+    if (isLast || !context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Removed ${removed.catalogName}'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => ref.read(cartProvider.notifier).addItem(removed),
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return Row(
@@ -1016,6 +1061,16 @@ class _ItemTile extends ConsumerWidget {
                   color: AppColors.onSurfaceVariant,
                 ),
               ),
+            const SizedBox(height: 4),
+            IconButton(
+              icon: const Icon(Icons.delete_outline, size: 20),
+              color: AppColors.error,
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Remove from order',
+              onPressed: () => _remove(context, ref),
+            ),
           ],
         ),
       ],
@@ -1030,10 +1085,8 @@ class _ItemTile extends ConsumerWidget {
 
 /// Compact +/- stepper for a checkout line.
 ///
-/// Deliberately stops at 1 rather than removing the line the way the cart's
-/// control does: emptying the cart from the checkout screen would bounce the
-/// buyer out to "Your cart is empty" mid-payment. Removing a product stays a
-/// cart action.
+/// Stops at 1; removing a line is the separate delete button on the tile
+/// (_ItemTile._remove), which asks before emptying the cart.
 class _CheckoutQtyControl extends ConsumerWidget {
   final CartItemModel item;
   const _CheckoutQtyControl({required this.item});
@@ -1062,7 +1115,7 @@ class _CheckoutQtyControl extends ConsumerWidget {
             padding: const EdgeInsets.all(4),
             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
             visualDensity: VisualDensity.compact,
-            tooltip: atMinimum ? 'Remove from the cart screen' : 'Reduce quantity',
+            tooltip: atMinimum ? 'Use the delete button to remove' : 'Reduce quantity',
             onPressed: atMinimum ? null : () => setQty(item.quantity - 1),
           ),
           Padding(
