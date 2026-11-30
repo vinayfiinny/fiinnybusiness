@@ -94,13 +94,25 @@ jobs:
           keystore=$(mktemp "$RUNNER_TEMP/krishidukan.XXXXXX.p12")
           trap 'rm -- "$keystore"' EXIT
           printf '%s' "$UPLOAD_KEY" | base64 --decode > "$keystore"
+
+          # Verify the keystore itself before it ever touches the bundle -
+          # catches a wrong/rotated secret before producing a bad artifact.
+          keytool -list -v -keystore "$keystore" -storetype PKCS12 \
+              -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" |
+            grep -F 'PrivateKeyEntry'
+          keytool -list -v -keystore "$keystore" -storetype PKCS12 \
+              -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" |
+            grep -F 'B1:BA:34:C6:8B:FD:AF:65:1D:3A:D8:F3:95:53:52:2E:E6:86:AF:E4'
+
           bundle="KrishiDukan-$RELEASE.aab"
           jarsigner -keystore "$keystore" -storetype PKCS12 \
             -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
             -signedjar "$bundle" unsigned/app-prod-release.aab "$KEY_ALIAS"
           jarsigner -verify "$bundle"
+
+          # Verify the fingerprint again on the signed output itself.
           keytool -printcert -jarfile "$bundle" |
-            grep -F 'D8:41:FB:02:8B:8E:E5:5F:A7:DA:27:1C:AD:59:87:04:30:F5:14:05:5D:59:37:E5:2C:8C:97:98:4C:9D:22:A7'
+            grep -F 'B1:BA:34:C6:8B:FD:AF:65:1D:3A:D8:F3:95:53:52:2E:E6:86:AF:E4'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: KrishiDukan-${{ needs.build.outputs.release }}-Play-Store-AAB
