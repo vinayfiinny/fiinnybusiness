@@ -69,6 +69,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   /// The lines as the server priced them (create-cart-order's `items`).
   Object? _serverItems;
+  bool _serverFinalization = false;
 
   late final AppRazorpay _razorpay;
   final _paymentService = PaymentService();
@@ -347,12 +348,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         customerName: _fullName,
         customerPhone: _phoneCtrl.text.trim(),
         customerAddress: _addressMap(),
+        deliveryAddress: _deliveryAddress(),
         deliveryBySeller: delivery.bySellerCharge,
       );
 
       // The server's own per-seller pricing, when it sent it — what we are
       // about to charge, and what the order will be written from.
       _serverItems = result['items'];
+      _serverFinalization = result['serverFinalization'] == true;
       final rawBreakdown = result['sellerBreakdown'];
       _serverPricing = rawBreakdown is List
           ? {
@@ -467,19 +470,20 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _error = 'Payment received but order creation failed. Contact support.';
+          _error = 'Order confirmation is pending. Check Orders before paying again, or contact support.';
         });
       }
     }
   }
 
-  /// Writes the order(s) to Firestore and navigates away, shared by the
+  /// Confirms the orders and navigates away, shared by the
   /// normal success callback and [_onPaymentError]'s reconciliation path —
   /// both end up with a confirmed order/payment id, just via different
   /// routes (a client-supplied signature vs. Razorpay's own server records).
   Future<void> _completeOrder({
     required String razorpayOrderId,
     required String razorpayPaymentId,
+    List<String> confirmedOrderIds = const [],
   }) async {
     final items = ref.read(cartProvider);
     final user = FirebaseAuth.instance.currentUser!;
@@ -489,19 +493,21 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final pricing = _serverPricing ??
         {for (final sp in delivery.sellers) sp.sellerKey: sp};
 
-    final orderIds = await _orderRepo.createOrdersAfterPayment(
-      items: pricedItems,
-      customerName: _fullName,
-      customerPhone: user.phoneNumber ?? '',
-      customerAddress: _addressMap(),
-      razorpayOrderId: razorpayOrderId,
-      razorpayPaymentId: razorpayPaymentId,
-      // The server's figures when we have them (what was charged), else the
-      // estimate this screen showed.
-      pricingBySeller: pricing,
-      customerDeliveryState: _state,
-      deliveryAddress: _deliveryAddress(),
-    );
+    final orderIds = _serverFinalization
+        ? await _waitForSellerOrders(razorpayOrderId, confirmedOrderIds)
+        : await _orderRepo.createOrdersAfterPayment(
+            items: pricedItems,
+            customerName: _fullName,
+            customerPhone: user.phoneNumber ?? '',
+            customerAddress: _addressMap(),
+            razorpayOrderId: razorpayOrderId,
+            razorpayPaymentId: razorpayPaymentId,
+            // The server's figures when we have them (what was charged), else the
+            // estimate this screen showed.
+            pricingBySeller: pricing,
+            customerDeliveryState: _state,
+            deliveryAddress: _deliveryAddress(),
+          );
 
     // GA4 purchase: we only get here after the server verified the payment
     // (signature check) or Razorpay's own records confirmed the capture, and
@@ -538,6 +544,21 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     if (mounted) context.go('/orders');
   }
 
+  Future<List<String>> _waitForSellerOrders(
+    String razorpayOrderId,
+    List<String> confirmedOrderIds,
+  ) async {
+    if (confirmedOrderIds.isNotEmpty) return confirmedOrderIds;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+      }
+      final status = await _paymentService.checkOrderStatus(razorpayOrderId);
+      if (status.captured && status.orderIds.isNotEmpty) return status.orderIds;
+    }
+    throw StateError('Order confirmation is pending');
+  }
+
   /// Fires on both a genuine failure AND on the checkout SDK simply giving up
   /// waiting ("...could not complete it in time") — which is not the same
   /// thing as Razorpay not having captured the payment. Before showing the
@@ -567,6 +588,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         await _completeOrder(
           razorpayOrderId: orderId,
           razorpayPaymentId: reconciliation.paymentId!,
+          confirmedOrderIds: reconciliation.orderIds,
         );
         return; // _completeOrder already navigated away on success.
       } catch (_) {
@@ -574,7 +596,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           setState(() {
             _isLoading = false;
             _error =
-                'Payment received but order creation failed. Contact support.';
+                'Order confirmation is pending. Check Orders before paying again, or contact support.';
           });
         }
         return;

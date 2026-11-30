@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import Razorpay from 'razorpay';
 import { getAdminAuth } from '../../../lib/firebase-admin';
 import { markAttemptPaid } from '../../../lib/payment-attempts';
+import { finalizeManagedCart } from '../../../lib/order-recovery';
 
 const razorpay = new Razorpay({
   key_id: process.env.RAZORPAY_KEY_ID!,
@@ -62,23 +63,29 @@ export async function POST(request: Request) {
     }
 
     const paymentsRes = await razorpay.orders.fetchPayments(razorpay_order_id);
-    const payments = (paymentsRes.items ?? []) as { id: string; status: string }[];
+    const payments = paymentsRes.items ?? [];
 
     // Auto-capture is on for every order this app creates (payment_capture is
     // never set to 0), so a successful payment reaches 'captured' on its own —
     // no separate capture step for this endpoint to trigger.
-    const captured = payments.find((p) => p.status === 'captured');
+    const captured = payments.find((p) => p.status === 'captured' && Number(p.amount_refunded ?? 0) === 0);
     if (captured) {
       // The late-UPI path: the SDK already told the client "failed", so without
       // this the attempt would sit recorded as a failure despite the money
       // having been captured. markAttemptPaid also clears any error already
       // written by the client's failure callback.
-      await markAttemptPaid(razorpay_order_id, captured.id);
+      const orderIds = await finalizeManagedCart({
+        razorpayOrderId: razorpay_order_id,
+        razorpayPaymentId: captured.id,
+        amountPaise: Number(captured.amount),
+      }, uid);
+      if (!orderIds) await markAttemptPaid(razorpay_order_id, captured.id);
 
       return NextResponse.json({
         status: 'captured',
         orderId: razorpay_order_id,
         paymentId: captured.id,
+        ...(orderIds ? { orderIds } : {}),
         // Same notes /api/payment/verify reads seatCount/durationMonths from —
         // set server-side at order-creation time (create-order/route.ts), so
         // the subscription-activation reconciliation path has the same

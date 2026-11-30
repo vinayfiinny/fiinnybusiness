@@ -36,6 +36,10 @@ export type AttemptItem = {
   unitPrice: number;
   lineTotal: number;
   sellerId: string;
+  sellerKey?: string;
+  image?: string;
+  originalPrice?: number;
+  discountPct?: number;
   sellerPhone: string | null;
   sellerName: string | null;
   /**
@@ -87,6 +91,8 @@ export type RecordAttemptInput = {
   /** String (web) or {name, phone, address, city, pincode} (mobile) — both
    *  shapes are live on orders, see types/order.ts CustomerAddress. */
   customerAddress?: unknown;
+  deliveryAddress?: Record<string, string>;
+  serverFinalization?: boolean;
   /** Per-seller delivery split, keyed the way orders key sellers (phone).
    *  Lets a recovered multi-seller order allocate delivery correctly. */
   deliveryBySeller?: Record<string, number>;
@@ -161,9 +167,8 @@ async function resolveBuyer(
 }
 
 /**
- * Writes the attempt record. Never throws — a logging failure must not stop a
- * customer from paying, so the caller can await this without a try/catch and
- * still be sure the checkout proceeds.
+ * Saves the checkout before opening Razorpay. Server-finalized checkouts
+ * require this record to succeed because it is the source for order creation.
  */
 export async function recordAttempt(input: RecordAttemptInput): Promise<void> {
   try {
@@ -193,6 +198,8 @@ export async function recordAttempt(input: RecordAttemptInput): Promise<void> {
           ...(input.customerName ? { customerName: input.customerName } : {}),
           ...(input.customerPhone ? { customerPhone: input.customerPhone } : {}),
           ...(input.customerAddress ? { customerAddress: input.customerAddress } : {}),
+          ...(input.deliveryAddress ? { deliveryAddress: input.deliveryAddress } : {}),
+          ...(input.serverFinalization ? { serverFinalization: true } : {}),
           ...(input.deliveryBySeller ? { deliveryBySeller: input.deliveryBySeller } : {}),
           ...(input.gstAdded !== undefined ? { gstAdded: input.gstAdded } : {}),
           ...(input.gstBySeller ? { gstBySeller: input.gstBySeller } : {}),
@@ -218,6 +225,7 @@ export async function recordAttempt(input: RecordAttemptInput): Promise<void> {
       );
   } catch (e) {
     console.error('[paymentAttempts] could not record attempt:', e);
+    if (input.serverFinalization) throw e;
   }
 }
 
@@ -272,25 +280,27 @@ export async function markAttemptFailed(
   error: AttemptError,
 ): Promise<void> {
   try {
-    const ref = getAdminDb().collection('paymentAttempts').doc(razorpayOrderId);
-    const snap = await ref.get();
-    if (snap.exists && snap.data()?.status === 'paid') return;
-
-    await ref.set(
-      {
-        status: 'failed' as AttemptStatus,
-        error: {
-          code: error.code ?? null,
-          description: error.description ?? null,
-          reason: error.reason ?? null,
-          source: error.source ?? null,
-          step: error.step ?? null,
+    const db = getAdminDb();
+    const ref = db.collection('paymentAttempts').doc(razorpayOrderId);
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (snap.get('status') === 'paid') return;
+      tx.set(ref,
+        {
+          status: 'failed' as AttemptStatus,
+          error: {
+            code: error.code ?? null,
+            description: error.description ?? null,
+            reason: error.reason ?? null,
+            source: error.source ?? null,
+            step: error.step ?? null,
+          },
+          failedAt: new Date(),
+          updatedAt: new Date(),
         },
-        failedAt: new Date(),
-        updatedAt: new Date(),
-      },
-      { merge: true },
-    );
+        { merge: true },
+      );
+    });
   } catch (e) {
     console.error('[paymentAttempts] could not mark failed:', e);
   }
@@ -357,21 +367,21 @@ export async function recordFailureFromRazorpay(
   origin: AttemptOrigin,
 ): Promise<void> {
   try {
-    const ref = getAdminDb().collection('paymentAttempts').doc(order.id);
-    const snap = await ref.get();
-    if (snap.exists && snap.data()?.status === 'paid') return;
+    const db = getAdminDb();
+    const ref = db.collection('paymentAttempts').doc(order.id);
 
     const userId = String(order.notes?.userId ?? '');
     const buyer = userId ? await resolveBuyer(userId) : { phone: null, name: null };
 
-    await ref.set(
-      {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (snap.get('status') === 'paid') return;
+      const managed = snap.get('serverFinalization') === true;
+      tx.set(ref, {
         razorpayOrderId: order.id,
         razorpayPaymentId: payment.id,
-        kind: kindFromOrderNotes(order.notes),
         status: 'failed' as AttemptStatus,
-
-        userId: userId || null,
+        ...(!managed ? { kind: kindFromOrderNotes(order.notes), userId: userId || null, amount: payment.amount / 100 } : {}),
         // Razorpay's own contact/email are what actually reaches the
         // customer when support follows up — kept alongside (not instead
         // of) our resolved profile, since an old/guest order may have no
@@ -381,7 +391,6 @@ export async function recordFailureFromRazorpay(
         razorpayContact: payment.contact ?? null,
         razorpayEmail: payment.email ?? null,
 
-        amount: payment.amount / 100,
         method: payment.method ?? null,
 
         error: {
@@ -396,12 +405,11 @@ export async function recordFailureFromRazorpay(
         // The real moment Razorpay recorded the failure, not when this sweep
         // happened to run — a backfilled row must sort and read like it
         // occurred when it actually did.
-        createdAt: payment.created_at ? new Date(payment.created_at * 1000) : new Date(),
+        ...(!managed ? { createdAt: payment.created_at ? new Date(payment.created_at * 1000) : new Date() } : {}),
         failedAt: payment.created_at ? new Date(payment.created_at * 1000) : new Date(),
         updatedAt: new Date(),
-      },
-      { merge: true },
-    );
+      }, { merge: true });
+    });
   } catch (e) {
     console.error('[paymentAttempts] could not record failure from Razorpay:', e);
     throw e; // caller (webhook/backfill) needs to know a row was NOT saved

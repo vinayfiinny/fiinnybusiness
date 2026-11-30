@@ -1355,13 +1355,46 @@ export default function App() {
     checkoutInfo.addressPincode,
   ].filter(Boolean).join(", ");
 
+  const deliveryAddress = {
+    house: checkoutInfo.addressHouse.trim(),
+    area: checkoutInfo.addressArea.trim(),
+    landmark: checkoutInfo.addressLandmark.trim(),
+    city: checkoutInfo.addressCity.trim(),
+    district: checkoutInfo.addressDistrict.trim(),
+    state: checkoutInfo.addressState.trim(),
+    pincode: checkoutInfo.addressPincode.trim(),
+  };
+
   // Compute cart subtotal for ready items
   const cartSubtotal = cartItems
     .filter((i) => i.sellMode === "online_delivery" && i.sellerId)
     .reduce((sum, item) => sum + item.price * item.qty, 0);
 
-  // Core order creation — called after successful payment
-  const createOrdersAfterPayment = async (paymentDetails?: any, serverBreakdown?: any[], serverItems?: ServerPricedItem[]) => {
+  const waitForSellerOrders = async (razorpayOrderId: string): Promise<string[]> => {
+    const idToken = await auth.currentUser?.getIdToken();
+    if (!idToken) throw new Error("Sign in to check your orders.");
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
+      const response = await fetch("/api/payment/order-status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ razorpay_order_id: razorpayOrderId }),
+      });
+      if (!response.ok) continue;
+      const result = await response.json();
+      if (result.status === "captured" && Array.isArray(result.orderIds) && result.orderIds.length) {
+        return result.orderIds;
+      }
+    }
+    throw new Error("Order confirmation is pending.");
+  };
+
+  const createOrdersAfterPayment = async (
+    paymentDetails: any,
+    serverBreakdown?: any[],
+    serverItems?: ServerPricedItem[],
+    serverFinalization = false,
+  ) => {
     // Each line at the price the server charged, so the order matches the payment.
     const readyItems = withServerPrices(
       cartItems.filter((i) => i.sellMode === "online_delivery" && i.sellerId),
@@ -1369,30 +1402,24 @@ export default function App() {
     );
     const pendingItems = cartItems.filter((i) => i.sellMode === "pending" || !i.sellerId);
 
-    const orderIds = await createOrdersFromCart({
-      customerId: user!.uid,
-      customerName: fullCustomerName(checkoutInfo),
-      customerPhone: checkoutInfo.customerPhone,
-      customerAddress,
-      // The same address in parts, for couriers and invoices (orders.deliveryAddress).
-      deliveryAddress: {
-        house: checkoutInfo.addressHouse.trim(),
-        area: checkoutInfo.addressArea.trim(),
-        landmark: checkoutInfo.addressLandmark.trim(),
-        city: checkoutInfo.addressCity.trim(),
-        district: checkoutInfo.addressDistrict.trim(),
-        state: checkoutInfo.addressState.trim(),
-        pincode: checkoutInfo.addressPincode.trim(),
-      },
-      // The finalized delivery-address state — decides in/out-of-state slabs so
-      // the order's persisted delivery charge matches what the server charged.
-      customerDeliveryState: checkoutInfo.addressState.trim(),
-      // The server's per-seller figures (what was actually charged), so each order
-      // records exactly that. Undefined for older responses → local calculation.
-      serverBreakdown,
-      items: readyItems,
-      payment: paymentDetails,
-    });
+    const orderIds = serverFinalization
+      ? await waitForSellerOrders(paymentDetails.razorpayOrderId)
+      : await createOrdersFromCart({
+          customerId: user!.uid,
+          customerName: fullCustomerName(checkoutInfo),
+          customerPhone: checkoutInfo.customerPhone,
+          customerAddress,
+          // The same address in parts, for couriers and invoices (orders.deliveryAddress).
+          deliveryAddress,
+          // The finalized delivery-address state — decides in/out-of-state slabs so
+          // the order's persisted delivery charge matches what the server charged.
+          customerDeliveryState: checkoutInfo.addressState.trim(),
+          // The server's per-seller figures (what was actually charged), so each order
+          // records exactly that. Undefined for older responses → local calculation.
+          serverBreakdown,
+          items: readyItems,
+          payment: paymentDetails,
+        });
     // Google Ads purchase conversion. Reached only after the server confirmed the
     // payment (verify ok, or a failure report that found the money captured) and
     // the orders were written, so failed/cancelled payments and anything before
@@ -1541,6 +1568,8 @@ export default function App() {
           customerName:    fullCustomerName(checkoutInfo),
           customerPhone:   checkoutInfo.customerPhone.trim(),
           customerAddress,
+          deliveryAddress,
+          serverFinalization: true,
           // The courier price is quoted to this pincode (same as the cart's quote).
           customerPincode: checkoutInfo.addressPincode.trim(),
         }),
@@ -1613,12 +1642,12 @@ export default function App() {
                 amount: rzpOrder.amount / 100,
                 status: "paid",
                 paidAt: new Date().toISOString(),
-              }, rzpOrder.sellerBreakdown, rzpOrder.items);
+              }, rzpOrder.sellerBreakdown, rzpOrder.items, rzpOrder.serverFinalization === true);
             } else {
               setCheckoutMessage("❌ Payment verification failed. Contact support if money was deducted.");
             }
           } catch {
-            setCheckoutMessage("❌ Payment verified but order creation failed. Please contact support.");
+            setCheckoutMessage("Order confirmation is pending. Check Orders before paying again, or contact support.");
           } finally {
             setCheckoutLoading(false);
           }
@@ -1638,6 +1667,7 @@ export default function App() {
       // money was in fact captured, finish the order instead of showing an
       // error. Mobile already reconciles this way (checkout_screen.dart).
       rzp.on("payment.failed", async (response: any) => {
+        let captured = false;
         try {
           const idTokenForFailure = await user.getIdToken();
           const res = await fetch("/api/payment/attempt-failed", {
@@ -1654,6 +1684,7 @@ export default function App() {
           const data = await res.json();
 
           if (data?.status === "captured") {
+            captured = true;
             // Money is on Razorpay's books — create the order rather than
             // telling a paying customer their payment failed.
             await createOrdersAfterPayment({
@@ -1667,7 +1698,7 @@ export default function App() {
               amount: rzpOrder.amount / 100,
               status: "paid",
               paidAt: new Date().toISOString(),
-            }, rzpOrder.sellerBreakdown, rzpOrder.items);
+            }, rzpOrder.sellerBreakdown, rzpOrder.items, rzpOrder.serverFinalization === true);
             setCheckoutLoading(false);
             return;
           }
@@ -1677,9 +1708,9 @@ export default function App() {
         }
 
         setCheckoutLoading(false);
-        setCheckoutMessage(
-          "❌ Payment failed. If any amount was deducted, it will be refunded automatically within 5-7 business days.",
-        );
+        setCheckoutMessage(captured
+          ? "Payment received. Check Orders for confirmation before paying again."
+          : "Payment was not confirmed. If you were charged, check Orders or contact support before paying again.");
       });
       rzp.open();
     } catch (e) {

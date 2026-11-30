@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import Razorpay from "razorpay";
+import { finalizeManagedCart } from "../../../lib/order-recovery";
 import { recordFailureFromRazorpay, markAttemptPaid } from "../../../lib/payment-attempts";
 import { markPayoutsDueFromWebhook } from "../../../lib/payout-sync";
 import {
@@ -27,16 +28,9 @@ import {
  * connection, or an old app build all mean the failure is real on Razorpay's
  * side and invisible on ours.
  *
- * payment.captured — mirror the captured payment into `payments`, close out
- * the payment attempt, and (only for a retailer manual pay-by-link order)
- * reconcile the order the link points at. It deliberately does NOT create a
- * marketplace order. Rebuilding one here raced the normal client write — the
- * webhook arriving first and the client finishing a few seconds later produced
- * TWO order documents for a single payment (one rcv_<orderId>_<n>, one client
- * auto-id). The client checkout path (web createOrdersFromCart / mobile
- * OrderRepository.createOrdersAfterPayment) is now the SOLE creator of
- * marketplace orders; a genuinely lost order is recovered deliberately via
- * scripts/recover-order-*.ts (which still uses app/lib/order-recovery.ts).
+ * payment.captured — record the payment and finalize carts that handed order
+ * creation to the server. Older checkout clients still create their own orders.
+ * A retailer pay-by-link capture reconciles the order the link points at.
  *
  * transfer.processed / transfer.failed / settlement.processed — a seller's
  * Route transfer moved; the order is re-checked with Razorpay right away
@@ -107,8 +101,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // non-2xx response for up to 24 hours; retrying will not fix a bug in our
   // own handling, and repeatedly re-processing the same event is pure noise.
   // The event is logged either way so nothing is silently lost.
+  const eventName = String(event.event ?? "unknown");
   try {
-    const eventName = String(event.event ?? "unknown");
 
     // ── Duplicate-delivery guard (Razorpay re-sends on any non-2xx, and can send
     //    the same event more than once). Skip an event id we've already fully
@@ -249,20 +243,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         capturedAt: new Date(),
       });
 
-      // Close out the payment attempt so the ledger reads 'paid' even when the
-      // client never reported back (killed app, dropped network, late UPI). No
-      // order is created here — see below.
-      await markAttemptPaid(orderId, paymentId);
-
-      // The ONE case where a capture may touch the orders collection: a retailer
-      // manual pay-by-link order, when only `payment.captured` (not
-      // `payment_link.paid`) is configured. Razorpay copies the payment link's
-      // notes onto the payment, so kdOrderId points straight at our order.
-      // Reconcile it here. Idempotent — markPaymentLinkOrderPaid no-ops if
-      // already paid. This updates an EXISTING order; it never creates one.
+      // Manual payment links already have an order waiting for this payment.
       const captureNotes = (paymentEntity.notes ?? {}) as Record<string, unknown>;
       const kdOrderId = String(captureNotes.kdOrderId ?? "").trim();
       if (kdOrderId) {
+        await markAttemptPaid(orderId, paymentId);
         const linkOutcome = await markPaymentLinkOrderPaid({
           orderId: kdOrderId,
           paymentLinkId: null,
@@ -274,13 +259,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ ok: true, ...linkOutcome });
       }
 
-      // Deliberately NOT rebuilding a marketplace order from paymentAttempts.
-      // The webhook creating an order raced the client write and produced
-      // duplicate order docs for a single payment. The client checkout path is
-      // the sole order creator; a genuinely lost order is recovered on purpose
-      // via scripts/recover-order-*.ts.
+      const orderIds = await finalizeManagedCart({ razorpayOrderId: orderId, razorpayPaymentId: paymentId, amountPaise });
+      if (orderIds === null) await markAttemptPaid(orderId, paymentId);
       await markEventDone();
-      return NextResponse.json({ ok: true, captured: paymentId, orderCreated: false });
+      return NextResponse.json({ ok: true, captured: paymentId, orderCreated: !!orderIds?.length, orderIds });
     }
 
     // ── payment.failed ───────────────────────────────────────────────────
@@ -329,6 +311,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("[razorpay-webhook] unhandled error:", e);
+    // Razorpay retries a failed capture handler. The order writes are atomic
+    // and use stable IDs, so a replay is safe even after a lost HTTP response.
+    if (eventName === "payment.captured") {
+      return NextResponse.json({ ok: false, error: "Capture processing failed" }, { status: 500 });
+    }
     return NextResponse.json({ ok: false, error: "logged, not retried" });
   }
 }

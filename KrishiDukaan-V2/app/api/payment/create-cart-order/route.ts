@@ -137,6 +137,8 @@ export async function POST(request: Request) {
       deliveryBySeller,
       customerPincode,
       quoteOnly,
+      serverFinalization,
+      deliveryAddress,
     } = body as {
       items:             CartItemInput[];
       userId:            string;
@@ -160,6 +162,8 @@ export async function POST(request: Request) {
       customerPincode?: string;
       /** Price the cart (items, GST, delivery) without creating a payment. */
       quoteOnly?: boolean;
+      serverFinalization?: boolean;
+      deliveryAddress?: Record<string, string>;
     };
 
     console.log('[create-cart-order] received:', {
@@ -258,6 +262,7 @@ export async function POST(request: Request) {
       const avEntry: Record<string, unknown> | null = availList.find((e) => matchesSeller(e)) ?? null;
 
       let finalPrice = 0;
+      let originalPrice = 0;
       let priceSource: AttemptItem['priceSource'] = 'none';
       let itemName = '';
       // Variant resolution + stock, returned so the caller can reject the order
@@ -336,6 +341,7 @@ export async function POST(request: Request) {
             '| size:', variantUnit || '-', '| code:', resolved.code);
         } else {
           const basePrice = Number(resolved.price ?? 0);
+          originalPrice = basePrice;
           const discPct   = discSrc ? serverActiveDiscountPct(discSrc) : 0;
           const discAmt   = Math.round((basePrice * discPct) / 100 * 100) / 100;
           const discFixed = discSrc && discSrc.discountType === 'fixed_amount' && discSrc.discountEnabled
@@ -380,6 +386,7 @@ export async function POST(request: Request) {
 
       const lineTotal = Math.round(finalPrice * qty * 100) / 100;
 
+      const image = prodData?.image ?? prodData?.imageUrl ?? prodData?.images?.[0];
       const priced: AttemptItem = {
         productId:   item.productId,
         name:        itemName || String(prodData?.name ?? prodData?.productName ?? item.productId),
@@ -391,6 +398,9 @@ export async function POST(request: Request) {
         sellerId:    String(item.sellerId ?? '').trim() || sellerKey,
         sellerPhone: String(item.sellerPhone ?? '').trim() || sellerKey || null,
         sellerName:  null,
+        ...(sellerKey ? { sellerKey } : {}),
+        ...(typeof image === "string" && image ? { image } : {}),
+        ...(originalPrice > finalPrice ? { originalPrice, discountPct: (originalPrice - finalPrice) / originalPrice * 100 } : {}),
         priceSource,
         ...(weighedUnit ? { variantUnit: weighedUnit } : {}),
         ...(commercial.gstApplicable
@@ -738,6 +748,18 @@ export async function POST(request: Request) {
       ...(transfers.length > 0 ? { transfers } : {}),
     });
 
+    const finalizeOnServer = serverFinalization === true;
+    if (finalizeOnServer && (!isNewClient || !dropPin || !customerAddress ||
+        sellerPricing.reduce((sum, price) => sum + Math.round(price.total * 100), 0) !== Math.round(totalForPayment * 100) ||
+        pricedItems.some((item) => !sellerPricing.some((price) => price.sellerKey === item.sellerKey)))) {
+      return NextResponse.json({ error: 'Could not save the checkout details. Check the delivery address and try again.' }, { status: 422 });
+    }
+    const addressParts = deliveryAddress && typeof deliveryAddress === 'object' && !Array.isArray(deliveryAddress)
+      ? Object.fromEntries(['house', 'area', 'landmark', 'city', 'district', 'state']
+          .filter((key) => typeof deliveryAddress[key] === 'string')
+          .map((key) => [key, deliveryAddress[key].trim().slice(0, 240)]))
+      : undefined;
+
     const order = await razorpay.orders.create(orderBody(route.transfers)).catch(async (e) => {
       // A transfer Razorpay refuses (a linked account not active yet, still in
       // its first-day cooling period, or suspended) must not stop the customer
@@ -753,7 +775,7 @@ export async function POST(request: Request) {
     // Recorded before the customer sees the checkout sheet, so a lost sale is
     // visible to admin even when the client never reports back — a killed app,
     // a closed tab, or a dismissed sheet all leave this row as 'created'.
-    // Awaited but internally non-throwing: it cannot fail the order.
+    // Server-finalized checkout fails before opening Razorpay if this write fails.
     await recordAttempt({
       razorpayOrderId: order.id,
       kind:            'cart',
@@ -767,6 +789,8 @@ export async function POST(request: Request) {
       customerName:    typeof customerName === 'string' ? customerName.trim() : undefined,
       customerPhone:   typeof customerPhone === 'string' ? customerPhone.trim() : undefined,
       customerAddress: customerAddress ?? undefined,
+      deliveryAddress: addressParts && dropPin ? { ...addressParts, pincode: dropPin } : undefined,
+      serverFinalization: finalizeOnServer,
       // Server-computed per-seller split so the webhook recovery path rebuilds
       // orders with the same authoritative delivery figures (not a client claim).
       // Legacy clients fall back to whatever split they sent.
@@ -807,6 +831,7 @@ export async function POST(request: Request) {
       gstAdded:       gstForPayment,
       sellerBreakdown: isNewClient ? sellerPricing : undefined,
       serverTotal:    totalForPayment,
+      serverFinalization: finalizeOnServer,
       splitSummary,
       // Return the key used to create this order so the mobile client
       // always opens Razorpay with the matching key (prevents key-mismatch errors).

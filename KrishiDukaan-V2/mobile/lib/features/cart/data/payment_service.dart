@@ -30,12 +30,14 @@ class PaymentReconciliation {
   /// count it paid for without a second round-trip that would need a
   /// signature this path doesn't have.
   final Map<String, dynamic>? notes;
+  final List<String> orderIds;
 
   const PaymentReconciliation({
     required this.captured,
     this.paymentId,
     required this.checkFailed,
     this.notes,
+    this.orderIds = const [],
   });
 }
 
@@ -95,6 +97,7 @@ class PaymentService {
     String? customerName,
     String? customerPhone,
     Map<String, dynamic>? customerAddress,
+    Map<String, String>? deliveryAddress,
     Map<String, double>? deliveryBySeller,
     /// Delivery pincode: the courier price is quoted to it.
     String? customerPincode,
@@ -103,7 +106,7 @@ class PaymentService {
     if (token == null) throw Exception('Not authenticated');
 
     final clientSubtotal =
-        items.fold<double>(0.0, (sum, i) => sum + i.price * i.quantity);
+        items.fold<double>(0.0, (total, i) => total + i.price * i.quantity);
     // Delivery + added GST folded, for a server not yet redeployed — see the
     // amount contract above.
     final deliveryPlusGst = clientDelivery + clientGst;
@@ -151,6 +154,8 @@ class PaymentService {
         'customerName': ?customerName,
         'customerPhone': ?customerPhone,
         'customerAddress': ?customerAddress,
+        'deliveryAddress': ?deliveryAddress,
+        'serverFinalization': true,
         'deliveryBySeller': ?deliveryBySeller,
         'customerPincode': ?customerPincode,
       }),
@@ -317,6 +322,8 @@ class PaymentService {
         paymentId: data['paymentId'] as String?,
         checkFailed: false,
         notes: (data['notes'] as Map<String, dynamic>?),
+        orderIds:
+            (data['orderIds'] as List?)?.whereType<String>().toList() ?? const [],
       );
     } catch (_) {
       return const PaymentReconciliation(captured: false, checkFailed: true);

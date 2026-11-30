@@ -248,6 +248,7 @@ type AppModules = {
     | { action: 'already_exists'; orderIds: string[] }
     | { action: 'recovered'; orderIds: string[]; addressMissing: boolean }
     | { action: 'skipped'; reason: string }
+    | { action: 'refunded' }
   >;
   ensureOrderInvoice: (
     orderId: string, opts?: { force?: boolean },
@@ -845,8 +846,13 @@ async function main() {
       razorpayOrderId: CASE.razorpayOrderId, razorpayPaymentId: CASE.razorpayPaymentId,
       amountPaise: pv.amountPaise ?? CASE.expectedAmountPaise,
     });
-    log(outcome.action === 'skipped' ? 'error' : 'ok', `recoverOrderFromCapturedPayment → ${outcome.action}`, { ...outcome });
-    if (outcome.action !== 'skipped') for (const id of outcome.orderIds) await verifyRetrieval(M, id);
+    if (outcome.action === 'skipped' || outcome.action === 'refunded') {
+      log('error', `Recovery stopped: ${outcome.action}`, { ...outcome });
+      process.exitCode = 1;
+      return;
+    }
+    log('ok', `recoverOrderFromCapturedPayment → ${outcome.action}`, { ...outcome });
+    for (const id of outcome.orderIds) await verifyRetrieval(M, id);
     return;
   }
 
