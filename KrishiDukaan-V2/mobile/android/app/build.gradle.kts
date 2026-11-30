@@ -66,10 +66,12 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (keyPropertiesFile.exists())
-                signingConfigs.getByName("release")
-            else
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                // GitHub Actions builds without release credentials and signs in a separate job.
+                providers.environmentVariable("KRISHIDUKAN_UNSIGNED_BUNDLE").orNull == "true" -> null
+                keyPropertiesFile.exists() -> signingConfigs.getByName("release")
+                else -> signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
