@@ -25,9 +25,15 @@ jobs:
       run:
         working-directory: KrishiDukaan-V2/mobile
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
+      - name: Extract the mobile app from the source commit
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The source archive avoids initializing unrelated legacy Git submodules.
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar -xz --strip-components=1 --wildcards '*/KrishiDukaan-V2/mobile/*'
+          test -f KrishiDukaan-V2/mobile/pubspec.yaml
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
