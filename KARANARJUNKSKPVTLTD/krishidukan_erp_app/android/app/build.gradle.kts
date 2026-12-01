@@ -41,11 +41,11 @@ android {
     productFlavors {
         create("karanarjun") {
             dimension = "brand"
+            versionCode = maxOf(3, flutter.versionCode)
         }
         create("agrimass") {
             dimension = "brand"
             applicationId = "com.Agrimass.erp"
-            versionCode = maxOf(3, flutter.versionCode)
         }
     }
 
