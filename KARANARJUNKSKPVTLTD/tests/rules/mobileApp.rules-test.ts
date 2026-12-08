@@ -27,6 +27,7 @@ const USERS: Record<string, Record<string, unknown>> = {
     sales:   { role: 'sales', tenantId: 'master', name: 'Sales', assignedRetailers: ['r1'] },
     portal:  { role: 'retailer', tenantId: 'master', linkedId: 'r1' },
     alice:   { role: 'admin', tenantId: 'tenant_alice', name: 'Alice' },
+    alicePortal: { role: 'retailer', tenantId: 'tenant_alice', linkedId: 'r1' },
 };
 
 const as = (uid: string) => env.authenticatedContext(uid, { email: `${uid}@example.com` }).firestore();
@@ -232,4 +233,28 @@ describe('tenant isolation for a new customer business', () => {
         await assertFails(posSale(as('admin'), 'tenant_alice'));
         await assertFails(getDocs(collection(as('admin'), 'tenants', 'tenant_alice', 'retailers')));
     });
+});
+
+describe('published B2B layouts', () => {
+    it.each([['master', 'portal', 'alicePortal'], ['tenant_alice', 'alicePortal', 'portal']])(
+        'lets retailers in %s get a published version without access to drafts or other businesses',
+        async (tenant, local, outside) => {
+            const design = (db: Firestore) => ref(db, tenant, 'invoiceDesigns', 'b2b_a4');
+            const version = (db: Firestore) => doc(design(db), 'versions', '2');
+
+            await env.withSecurityRulesDisabled(async (ctx) => {
+                await setDoc(design(ctx.firestore()), { status: 'draft', version: 2 });
+                await setDoc(version(ctx.firestore()), { status: 'published', version: 2 });
+            });
+
+            const staff = as(tenant === 'master' ? 'admin' : 'alice');
+            await assertSucceeds(getDoc(design(staff)));
+            await assertSucceeds(getDoc(version(staff)));
+            await assertSucceeds(getDoc(version(as(local))));
+            await assertFails(getDoc(design(as(local))));
+            await assertFails(getDocs(collection(design(as(local)), 'versions')));
+            await assertFails(setDoc(version(as(local)), { status: 'published', version: 2 }));
+            await assertFails(getDoc(version(as(outside))));
+        },
+    );
 });

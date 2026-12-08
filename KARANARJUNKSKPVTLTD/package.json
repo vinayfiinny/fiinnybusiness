@@ -10,6 +10,7 @@
     "build:uat": "tsc -b && vite build --mode uat",
     "lint": "eslint .",
     "preview": "vite preview",
+    "build:mobile-invoice-renderer": "node scripts/build-mobile-invoice-renderer.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:rules": "firebase emulators:exec --only firestore --project demo-erp-rules \"vitest run --config vitest.rules.config.ts\""

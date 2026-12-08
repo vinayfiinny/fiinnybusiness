@@ -12,7 +12,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { getTenantCollection, getTenantDoc } from '../utils/tenantPath';
 import { fetchInvoiceBranding } from '../services/invoiceTemplateService';
-import { fetchInvoiceDesign } from '../services/invoiceDesignService';
+import { fetchCurrentPublishedInvoiceDesign } from '../services/invoiceDesignService';
 import type { InvoiceDesignId, InvoiceDesign, InvoiceColumn, ResolvedInvoiceDesign } from '../types/invoiceDesign';
 import { getDefaultInvoiceDesign, withDesignDefaults } from '../config/invoiceFieldRegistry';
 import { printB2BInvoice } from '../utils/printB2BInvoice';
@@ -480,7 +480,7 @@ export default function B2BInvoicePage() {
         if (!tenantId) return;
         const designId: InvoiceDesignId = billFormat === 'A4' ? 'b2b_a4' : 'b2b_a5';
         let alive = true;
-        fetchInvoiceDesign(tenantId, designId).then(d => { if (alive) setPreviewDesign(d); });
+        fetchCurrentPublishedInvoiceDesign(tenantId, designId).then(d => { if (alive) setPreviewDesign(d); });
         return () => { alive = false; };
     }, [billFormat, tenantId]);
 
@@ -644,10 +644,9 @@ ${styles}
             // Resolve the published invoice design for the chosen paper size, so we
             // can (a) stamp its version onto the order for immutable reprinting and
             // (b) decide whether to print via the dynamic engine or the legacy card.
-            // fetchInvoiceDesign never throws (falls back to the Classic default,
-            // version 0), so this cannot block a save.
+            // Fall back to Classic if there is no published snapshot.
             const designId: InvoiceDesignId = billFormat === 'A4' ? 'b2b_a4' : 'b2b_a5';
-            const publishedDesign = await fetchInvoiceDesign(tenantId, designId);
+            const publishedDesign = await fetchCurrentPublishedInvoiceDesign(tenantId, designId);
             const hasCustomDesign = publishedDesign.version >= 1;
             const lineItems = activeRows.map(r => ({
                 productId: resolveProductId(r),

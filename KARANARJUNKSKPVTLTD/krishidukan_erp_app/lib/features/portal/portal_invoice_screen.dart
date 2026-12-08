@@ -10,46 +10,17 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../app/theme.dart';
 import '../../core/parse.dart';
-import '../../core/tenant_path.dart';
 import '../../widgets/form_bits.dart' show showError;
 import '../auth/auth_repository.dart';
-import 'invoice_html.dart';
-
-/// The bill and the business's invoice settings, read as stored — the two
-/// documents the web's printB2BInvoice reads.
-final _invoiceSourceProvider = FutureProvider.autoDispose
-    .family<(Map<String, dynamic>?, Map<String, dynamic>?), String>(
-        (ref, id) async {
-  final user = ref.watch(appUserProvider).valueOrNull;
-  if (user == null) return (null, null);
-  final db = ref.watch(firestoreProvider);
-  final order = await tenantCollection(db, user.tenantId, 'salesOrders')
-      .doc(id)
-      .get()
-      .timeout(const Duration(seconds: 20));
-  final data = order.data();
-  if (data == null || data['deleted'] == true) return (null, null);
-
-  Map<String, dynamic>? branding;
-  try {
-    final settings = await tenantCollection(db, user.tenantId, 'settings')
-        .doc('invoice')
-        .get()
-        .timeout(const Duration(seconds: 5));
-    branding = settings.data();
-  } catch (_) {
-    // fetchInvoiceBranding on the web falls back to an empty branding too.
-  }
-  return (data, branding);
-});
+import 'invoice_document_provider.dart';
 
 /// For the screen only: lay the page out at the invoice's full printed width
 /// (its .card is max 1050px) and let the web view fit it to the phone, so the
 /// retailer sees the same page as the web and can pinch to zoom. The HTML that
 /// is printed and shared is unchanged.
-String screenHtml(String html) => html.replaceFirst(
+String screenHtml(String html, {int width = 1050}) => html.replaceFirst(
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
-    '<meta name="viewport" content="width=1050">');
+    '<meta name="viewport" content="width=$width">');
 
 /// Render the same HTML used by the web invoice, including its own padding.
 Future<Uint8List> renderPortalInvoicePdf(
@@ -71,11 +42,18 @@ Future<Uint8List> renderPortalInvoicePdf(
 /// stayed blank on testers' phones while printing the same PDF worked
 /// (Nov 2026). Print and Share still produce the PDF.
 class PortalInvoiceScreen extends ConsumerStatefulWidget {
-  const PortalInvoiceScreen(
-      {super.key, required this.orderId, required this.number});
+  const PortalInvoiceScreen({
+    super.key,
+    required this.orderId,
+    required this.number,
+    this.portal = true,
+    this.staffActions = const [],
+  });
 
   final String orderId;
   final String number;
+  final bool portal;
+  final List<Widget> staffActions;
 
   @override
   ConsumerState<PortalInvoiceScreen> createState() =>
@@ -103,8 +81,8 @@ class _PortalInvoiceScreenState extends ConsumerState<PortalInvoiceScreen> {
     }
   }
 
-  Future<void> _share(String html, String file) async {
-    final bytes = await renderPortalInvoicePdf(html, PdfPageFormat.a4);
+  Future<void> _share(String html, String file, PdfPageFormat paper) async {
+    final bytes = await renderPortalInvoicePdf(html, paper);
     if (!mounted) return;
     if (!await Printing.sharePdf(bytes: bytes, filename: file)) {
       throw StateError('The share sheet could not be opened.');
@@ -113,14 +91,22 @@ class _PortalInvoiceScreenState extends ConsumerState<PortalInvoiceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final source = _invoiceSourceProvider(widget.orderId);
+    final source = invoiceDocumentProvider(widget.orderId);
     final async = ref.watch(source);
     final business =
         ref.watch(appUserProvider).valueOrNull?.businessName ?? 'your supplier';
     final ready = async.valueOrNull;
-    final order = ready?.$1;
-    final html =
-        order == null ? null : buildPortalInvoiceHtml(order, ready?.$2);
+    final order = ready?.order;
+    final deleted = order?['deleted'] == true;
+    final cancelled =
+        deleted || str(order?['status']).toLowerCase() == 'cancelled';
+    final html = async.isLoading || async.hasError || (widget.portal && deleted)
+        ? null
+        : ready?.html;
+    final b2b = order?['invoiceType'] == 'B2B_GST';
+    final landscape = ready?.landscape == true;
+    final paper = landscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4;
+    final width = ready?.designed != true ? 1050 : (landscape ? 1062 : 733);
     final invoiceNumber = str(order?['orderNumber']);
     final fileNumber = (invoiceNumber.isEmpty ? widget.number : invoiceNumber)
         .replaceAll(RegExp(r'[^A-Za-z0-9-]'), '_');
@@ -128,7 +114,8 @@ class _PortalInvoiceScreenState extends ConsumerState<PortalInvoiceScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Invoice ${widget.number}'),
+        title: Text(
+            'Invoice ${invoiceNumber.isEmpty ? widget.number : invoiceNumber}'),
         bottom: _exporting
             ? const PreferredSize(
                 preferredSize: Size.fromHeight(2),
@@ -139,13 +126,14 @@ class _PortalInvoiceScreenState extends ConsumerState<PortalInvoiceScreen> {
               )
             : null,
         actions: [
+          ...widget.staffActions,
           if (html != null) ...[
             IconButton(
               tooltip: 'Share PDF',
               icon: const Icon(Icons.share_rounded),
               onPressed: _exporting
                   ? null
-                  : () => _export(() => _share(html, file),
+                  : () => _export(() => _share(html, file, paper),
                       'Could not share the invoice. Try again.'),
             ),
             IconButton(
@@ -156,8 +144,10 @@ class _PortalInvoiceScreenState extends ConsumerState<PortalInvoiceScreen> {
                   : () => _export(
                         () => Printing.layoutPdf(
                           name: file,
-                          onLayout: (format) =>
-                              renderPortalInvoicePdf(html, format),
+                          format: b2b ? paper : PdfPageFormat.standard,
+                          dynamicLayout: !b2b,
+                          onLayout: (format) => renderPortalInvoicePdf(
+                              html, b2b ? paper : format),
                         ),
                         'Could not print the invoice. Try again.',
                       ),
@@ -166,24 +156,31 @@ class _PortalInvoiceScreenState extends ConsumerState<PortalInvoiceScreen> {
         ],
       ),
       body: async.when(
+        skipLoadingOnRefresh: false,
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (_, __) => _Message(
           'Could not load this invoice. Check your connection and try again.',
-          onRetry: () => ref.invalidate(source),
+          onRetry: () => retryInvoiceDocument(ref, widget.orderId),
         ),
         data: (_) => html == null
             ? const _Message('This bill is no longer available.')
             : Column(
                 children: [
-                  Expanded(child: _InvoiceView(html: screenHtml(html))),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-                    child: Text(
-                      'Something wrong on this bill? Contact $business to correct it.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 11, color: AppColors.inkMute),
+                  Expanded(
+                      child:
+                          _InvoiceView(html: screenHtml(html, width: width))),
+                  if (widget.portal || cancelled)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+                      child: Text(
+                        widget.portal
+                            ? 'Something wrong on this bill? Contact $business to correct it.'
+                            : 'Cancelled invoice',
+                        textAlign: TextAlign.center,
+                        style:
+                            TextStyle(fontSize: 11, color: AppColors.inkMute),
+                      ),
                     ),
-                  ),
                 ],
               ),
       ),
@@ -238,6 +235,7 @@ class _InvoiceViewState extends State<_InvoiceView> {
               ? NavigationDecision.navigate
               : NavigationDecision.prevent,
     ));
+    await controller.setJavaScriptMode(JavaScriptMode.disabled);
     await controller.setBackgroundColor(Colors.white);
     await controller.enableZoom(true);
     final platform = controller.platform;

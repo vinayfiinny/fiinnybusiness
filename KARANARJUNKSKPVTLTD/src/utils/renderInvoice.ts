@@ -62,6 +62,18 @@ function esc(s: string | undefined | null): string {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function attribute(value: string): string {
+    return esc(value).replace(/"/g, '&quot;');
+}
+
+function cssNumber(value: number | undefined, fallback: number): number {
+    return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function columnAlignment(column: InvoiceColumn): string {
+    return column.align === 'right' || column.align === 'left' ? column.align : 'center';
+}
+
 // ── Design-driven renderer ───────────────────────────────────────────────────
 // Produces the configurable tax-invoice layout (reference: the Agrimass A4 bill):
 // a bordered sheet with a logo/identity header, a two-up Customer / Invoice
@@ -101,12 +113,15 @@ function renderDesignedInvoiceHtml(
     const totalFreeQty = Number(order.totalFreeQty ?? lineItems.reduce((s, r) => s + (Number(r.freeQty) || 0), 0));
 
     const shown = (key: string): boolean => design.sections.find(s => s.key === key)?.show ?? true;
-    const fs = typography.baseFontPx;   // base font px
+    const fs = cssNumber(typography.baseFontPx, 12);
+    const fontFamily = /^[\p{L}\p{N} ,'"_-]+$/u.test(typography.fontFamily)
+        ? typography.fontFamily
+        : "'Times New Roman', serif";
 
     // ── Logo ──
     const logoUrl = logo.source === 'custom' ? (logo.customUrl || '') : (branding?.logoUrl || '');
     const logoImg = (logo.show && logoUrl)
-        ? `<img src="${esc(logoUrl)}" alt="Logo" style="max-width:${logo.widthPx || 64}px;max-height:${logo.heightPx || 64}px;object-fit:contain;display:block">`
+        ? `<img src="${attribute(logoUrl)}" alt="Logo" style="max-width:${cssNumber(logo.widthPx || 64, 64)}px;max-height:${cssNumber(logo.heightPx || 64, 64)}px;object-fit:contain;display:block">`
         : '';
     const logoInCol = (pos: 'left' | 'center' | 'right') => (logo.show && logoUrl && logo.position === pos) ? logoImg : '';
 
@@ -171,10 +186,10 @@ function renderDesignedInvoiceHtml(
         return esc(raw == null ? '' : String(raw));
     };
     const itemsThead = columns.map(c =>
-        `<th style="${c.widthPct ? `width:${c.widthPct}%;` : ''}text-align:${c.align};font-size:${fs - 1}px">${colLabel(c)}</th>`).join('');
+        `<th style="${cssNumber(c.widthPct, 0) ? `width:${c.widthPct}%;` : ''}text-align:${columnAlignment(c)};font-size:${fs - 1}px">${colLabel(c)}</th>`).join('');
     const itemsBody = lineItems.map((r, idx) =>
         `<tr>${columns.map(c =>
-            `<td style="text-align:${c.align};${c.bold ? 'font-weight:700;' : ''}font-size:${(c.fontPx ?? fs) - 1}px">${cellValue(c, r, idx)}</td>`).join('')}</tr>`).join('');
+            `<td style="text-align:${columnAlignment(c)};${c.bold ? 'font-weight:700;' : ''}font-size:${cssNumber(c.fontPx, fs) - 1}px">${cellValue(c, r, idx)}</td>`).join('')}</tr>`).join('');
     // Adaptive filler so short invoices look like a full page (vertical column
     // rules continue to the footer) without creating a huge gap on long ones.
     const fillerBase = design.paper === 'A4'
@@ -182,9 +197,9 @@ function renderDesignedInvoiceHtml(
         : (design.orientation === 'portrait' ? 220 : 90);
     const fillerH = Math.max(0, fillerBase - lineItems.length * 22);
     const fillerRow = fillerH > 0
-        ? `<tr>${columns.map(c => `<td style="height:${fillerH}px;text-align:${c.align}"></td>`).join('')}</tr>`
+        ? `<tr>${columns.map(c => `<td style="height:${fillerH}px;text-align:${columnAlignment(c)}"></td>`).join('')}</tr>`
         : '';
-    const itemsSection = `
+    const itemsSection = !shown('items') ? '' : `
   <div>
     <table class="items">
       <thead><tr>${itemsThead}</tr></thead>
@@ -196,7 +211,7 @@ function renderDesignedInvoiceHtml(
   </div>`;
 
     // ── Amount in words ──
-    const wordsSection = !summary.showNetAmount ? '' : `
+    const wordsSection = !summary.showNetAmount || design.gst.showAmountInWords === false ? '' : `
   <div style="border-bottom:1.5px solid #111;padding:4px 10px;font-weight:700;font-size:${fs - 1}px">
     RS. ${esc(numberToWords(netAmount)).toUpperCase()}
   </div>`;
@@ -273,7 +288,7 @@ function renderDesignedInvoiceHtml(
       ${footer.showCustomerSignature ? esc(footer.customerSignatureLabel) : ''}
     </div>
     <div style="padding:8px 10px;display:flex;flex-direction:column;align-items:flex-end;justify-content:space-between;font-size:${fs - 1}px">
-      ${branding?.signatureUrl ? `<img src="${esc(branding.signatureUrl)}" alt="" style="height:40px;max-width:150px;object-fit:contain">` : '<span></span>'}
+      ${branding?.signatureUrl ? `<img src="${attribute(branding.signatureUrl)}" alt="" style="height:40px;max-width:150px;object-fit:contain">` : '<span></span>'}
       ${footer.showAuthorisedSignatory ? `<div style="font-weight:700">${esc(footer.authorisedSignatoryLabel)} ${esc(sellerName)}</div>` : ''}
     </div>
   </div>`;
@@ -284,7 +299,7 @@ function renderDesignedInvoiceHtml(
     const printableMm = design.orientation === 'portrait'
         ? (design.paper === 'A4' ? 277 : 194)
         : (design.paper === 'A4' ? 190 : 138);
-    const pageRule = `size: ${design.paper} ${design.orientation}; margin: ${design.paper === 'A4' ? '8mm' : '5mm'};`;
+    const pageRule = `size: ${design.paper === 'A4' ? 'A4' : 'A5'} ${design.orientation === 'portrait' ? 'portrait' : 'landscape'}; margin: ${design.paper === 'A4' ? '8mm' : '5mm'};`;
 
     return `<!DOCTYPE html>
 <html>
@@ -295,7 +310,7 @@ function renderDesignedInvoiceHtml(
 <style>
   @page { ${pageRule} }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-scheme: light !important; box-sizing: border-box; }
-  html, body { background: #fff; color: #000; margin: 0; padding: 0; font-family: ${typography.fontFamily}; font-size: ${fs}px; }
+  html, body { background: #fff; color: #000; margin: 0; padding: 0; font-family: ${fontFamily}; font-size: ${fs}px; }
   .card { border: 1.5px solid #111; min-height: ${printableMm}mm; display: flex; flex-direction: column; }
   .card > .grow { flex: 1 0 auto; }
   table.items { border-collapse: collapse; width: 100%; }

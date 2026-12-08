@@ -127,6 +127,22 @@ export const fetchPublishedVersion = async (
 };
 
 /**
+ * The design used to issue invoices. A working draft can carry the previous
+ * publication's version number, so its content must come from the snapshot.
+ */
+export async function fetchCurrentPublishedInvoiceDesign(
+    tenantId: string,
+    id: InvoiceDesignId,
+): Promise<InvoiceDesign> {
+    const working = await fetchInvoiceDesign(tenantId, id);
+    if (working.version >= 1) {
+        const published = await fetchPublishedVersion(tenantId, id, working.version);
+        if (published) return published;
+    }
+    return getDefaultInvoiceDesign(id);
+}
+
+/**
  * Drop the tenant's working design so the id falls back to the built-in Classic
  * default. Deletes rather than overwriting with a copy, so the id keeps
  * tracking future default changes (mirrors resetModuleSchema). Published

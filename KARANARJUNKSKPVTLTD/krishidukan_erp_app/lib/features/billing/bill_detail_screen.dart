@@ -7,22 +7,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/theme.dart';
 import '../../core/parse.dart';
-import '../../core/tenant_path.dart';
 import '../../widgets/form_bits.dart';
 import '../../widgets/kpi_card.dart';
 import '../analytics/models.dart';
 import '../auth/auth_repository.dart';
+import '../portal/invoice_document_provider.dart';
+import '../portal/portal_invoice_screen.dart';
 import 'invoice_pdf.dart';
-
-final _orderProvider = StreamProvider.autoDispose
-    .family<Map<String, dynamic>?, String>((ref, id) {
-  final user = ref.watch(appUserProvider).valueOrNull;
-  if (user == null) return Stream.value(null);
-  return tenantCollection(ref.watch(firestoreProvider), user.tenantId, 'salesOrders')
-      .doc(id)
-      .snapshots()
-      .map((s) => s.data());
-});
 
 /// One saved bill (POS or B2B): its lines and totals as stored, plus share /
 /// print / WhatsApp. Read-only — corrections stay in the web ERP, which owns
@@ -80,7 +71,39 @@ class _BillDetailScreenState extends ConsumerState<BillDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final async = ref.watch(_orderProvider(widget.orderId));
+    final async = ref.watch(invoiceOrderProvider(widget.orderId));
+    final order = async.valueOrNull;
+    if (order != null && order['invoiceType'] == 'B2B_GST') {
+      return PortalInvoiceScreen(
+        orderId: widget.orderId,
+        number: str(order['orderNumber']),
+        portal: widget.portal,
+        staffActions: [
+          if (!widget.portal) ...[
+            IconButton(
+              tooltip: 'Bill details',
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                useSafeArea: true,
+                showDragHandle: true,
+                builder: (_) => FractionallySizedBox(
+                  heightFactor: 0.85,
+                  child: _body(order, showActions: false),
+                ),
+              ),
+              icon: const Icon(Icons.receipt_long_rounded),
+            ),
+            if (phoneKey(order['buyerContact']).isNotEmpty)
+              IconButton(
+                tooltip: 'WhatsApp message',
+                onPressed: () => _whatsApp(order),
+                icon: const Icon(Icons.chat_rounded),
+              ),
+          ],
+        ],
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Invoice')),
       body: async.when(
@@ -93,7 +116,7 @@ class _BillDetailScreenState extends ConsumerState<BillDetailScreen> {
     );
   }
 
-  Widget _body(Map<String, dynamic> o) {
+  Widget _body(Map<String, dynamic> o, {bool showActions = true}) {
     final bill = Bill.fromSalesOrder(widget.orderId, o);
     final isB2b = str(o['invoiceType']) == 'B2B_GST';
     final items = (o['lineItems'] is List ? o['lineItems'] as List : const [])
@@ -185,7 +208,7 @@ class _BillDetailScreenState extends ConsumerState<BillDetailScreen> {
           ],
         ),
       ),
-      BottomActionBar(
+      if (showActions) BottomActionBar(
         child: Row(children: [
           Expanded(
             child: FilledButton.icon(

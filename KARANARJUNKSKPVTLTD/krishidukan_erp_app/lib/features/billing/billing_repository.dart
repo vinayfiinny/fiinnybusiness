@@ -8,6 +8,7 @@ import '../../core/parse.dart';
 import '../../core/tenant_path.dart';
 import '../auth/auth_repository.dart';
 import '../customers/customer.dart';
+import '../portal/invoice_design.dart';
 import 'billing_math.dart';
 
 /// Counter-sale buyer. [retailerId] is set only when the cashier picked a
@@ -251,7 +252,8 @@ class BillingRepository {
   /// any write, as Firestore transactions require — callers must invoke this
   /// before staging their own writes.
   Future<_StockStage> _readStock(Transaction tx, List<_Stocked> items) async {
-    final staged = <({_Stocked item, StockPlan plan})>[];
+    final staged =
+        <({_Stocked item, StockPlan plan, Map<String, dynamic> product})>[];
     for (final s in items) {
       final prod = await tx.get(_col('products').doc(s.productId));
       if (!prod.exists) {
@@ -271,6 +273,7 @@ class BillingRepository {
       final p = prod.data()!;
       staged.add((
         item: s,
+        product: p,
         plan: planStockDeduction(
           productId: s.productId,
           productName: s.name,
@@ -536,6 +539,12 @@ class BillingRepository {
         stage = await _readStock(tx, stock);
         final retailer = retailerRef != null ? await tx.get(retailerRef) : null;
 
+        final design =
+            await readPublishedA4Design(tx, _col('invoiceDesigns'));
+        final products = {
+          for (final row in stage.staged) row.item.productId: row.product,
+        };
+
         final seq = dbl(counter.data()?['lastInvoiceNumber']).toInt() + 1;
         number = b2bInvoiceNumber(seq, DateTime.now());
         tx.set(counterRef, {'lastInvoiceNumber': seq}, SetOptions(merge: true));
@@ -543,6 +552,8 @@ class BillingRepository {
         tx.set(orderRef, {
           'orderNumber': number,
           'invoiceType': 'B2B_GST',
+          if (design != null)
+            'invoiceDesign': {'id': design.id, 'version': design.version},
           'retailerId': h.retailerId,
           'retailerName': h.buyerName.trim(),
           'buyerAddress': h.buyerAddress.trim(),
@@ -560,6 +571,7 @@ class BillingRepository {
               {
                 'productId': pid(r),
                 'itemDescription': r.description.trim(),
+                ..._invoiceCatalogFields(products[pid(r)]),
                 'mfgCompany': r.mfgCompany,
                 'batchNo': r.batchNo,
                 'expDate': r.expDate,
@@ -649,13 +661,32 @@ class BillingRepository {
 
 class _StockStage {
   _StockStage(this.staged);
-  final List<({_Stocked item, StockPlan plan})> staged;
+  final List<({_Stocked item, StockPlan plan, Map<String, dynamic> product})>
+      staged;
 
   List<String> lowStockNotices() => [
         for (final s in staged)
           if (s.plan.lowStockFor(s.item.qty))
             '${s.item.name} — Stock: ${_fmtQty(s.plan.available - s.item.qty)}'
       ];
+}
+
+// Record product identity on the invoice so it can be reprinted without
+// looking up the current catalog. Match the web form's packing precedence.
+Map<String, dynamic> _invoiceCatalogFields(Map<String, dynamic>? product) {
+  if (product == null) return const {};
+  final unit = str(product['baseUnit']);
+  final size = dbl(product['unitSize']);
+  final sizeLabel = size % 1 == 0 ? size.toInt() : size;
+  final packing = str(product['packing']);
+  return {
+    'sku': str(product['productNumber']),
+    'hsnCode': str(product['hsnCode']),
+    'packing': size.isFinite && size > 0 && unit.isNotEmpty
+        ? '$sizeLabel $unit'
+        : (packing.isEmpty ? unit : packing),
+    'mrp': dbl(product['maxRetailPrice']),
+  };
 }
 
 String _fmtQty(double v) =>

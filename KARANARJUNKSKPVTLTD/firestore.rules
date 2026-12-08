@@ -536,6 +536,7 @@ service cloud.firestore {
       match /versions/{versionId} {
         allow read:   if request.auth != null && isMasterTenant() &&
           (isAdminOrAnalyst() || isShopkeeper() || isSales());
+        allow get: if request.auth != null && isMasterTenant() && hasRole('retailer');
         allow create: if request.auth != null && isMasterTenant() && isAdminOrAnalyst();
         allow update, delete: if false;
       }
@@ -910,6 +911,7 @@ service cloud.firestore {
         match /versions/{versionId} {
           allow read: if request.auth != null && isTenantMember(tenantId) &&
             (isAdminOrAnalyst() || isShopkeeper() || isSales());
+          allow get: if request.auth != null && isTenantMember(tenantId) && hasRole('retailer');
           allow create: if request.auth != null && isTenantMember(tenantId) && isAdminOrAnalyst();
           allow update, delete: if false;
         }
