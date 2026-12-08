@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -16,10 +17,9 @@ final invoiceOrderProvider =
     appUserProvider.select((user) => user.valueOrNull?.tenantId),
   );
   if (tenantId == null) return Stream.value(null);
-  return tenantCollection(ref.watch(firestoreProvider), tenantId, 'salesOrders')
-      .doc(id)
-      .snapshots()
-      .map((snapshot) => snapshot.data());
+  final orders =
+      tenantCollection(ref.watch(firestoreProvider), tenantId, 'salesOrders');
+  return _watchInvoiceDocument(orders.doc(id));
 });
 
 final invoiceBrandingProvider =
@@ -28,11 +28,9 @@ final invoiceBrandingProvider =
     appUserProvider.select((user) => user.valueOrNull?.tenantId),
   );
   if (tenantId == null) return Stream.value(null);
-  return tenantCollection(ref.watch(firestoreProvider), tenantId, 'settings')
-      .doc('invoice')
-      .snapshots(includeMetadataChanges: true)
-      .where((snapshot) => snapshot.exists || !snapshot.metadata.isFromCache)
-      .map((snapshot) => snapshot.data());
+  final settings =
+      tenantCollection(ref.watch(firestoreProvider), tenantId, 'settings');
+  return _watchInvoiceDocument(settings.doc('invoice'));
 });
 
 final _invoiceDesignProvider = StreamProvider.autoDispose
@@ -43,11 +41,29 @@ final _invoiceDesignProvider = StreamProvider.autoDispose
   if (tenantId == null) return Stream.value(null);
   final designs = tenantCollection(
       ref.watch(firestoreProvider), tenantId, 'invoiceDesigns');
-  return invoiceDesignVersion(designs, design)
-      .snapshots(includeMetadataChanges: true)
-      .where((snapshot) => snapshot.exists || !snapshot.metadata.isFromCache)
-      .map((snapshot) => snapshot.data());
+  return _watchInvoiceDocument(invoiceDesignVersion(designs, design));
 });
+
+Stream<Map<String, dynamic>?> _watchInvoiceDocument(
+  DocumentReference<Map<String, dynamic>> document,
+) {
+  var receivedSnapshot = false;
+  return document
+      .snapshots(includeMetadataChanges: true)
+      // An empty cache does not prove the document is missing.
+      .where((snapshot) => snapshot.exists || !snapshot.metadata.isFromCache)
+      .map((snapshot) {
+    receivedSnapshot = true;
+    return snapshot.data();
+  }).timeout(
+    const Duration(seconds: 15),
+    onTimeout: (sink) {
+      if (!receivedSnapshot) {
+        sink.addError(TimeoutException('Could not load invoice data.'));
+      }
+    },
+  );
+}
 
 typedef InvoiceDocument = ({
   Map<String, dynamic> order,

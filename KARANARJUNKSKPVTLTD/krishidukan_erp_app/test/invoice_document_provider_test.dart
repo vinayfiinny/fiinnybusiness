@@ -46,6 +46,47 @@ void main() {
     expect(second.html, isNot(contains('Original business name')));
   });
 
+  test('a failed settings read stops export until the invoice recovers',
+      () async {
+    final branding = StreamController<Map<String, dynamic>?>();
+    const id = 'offline-invoice';
+    final provider = invoiceDocumentProvider(id);
+    final container = ProviderContainer(overrides: [
+      invoiceOrderProvider(id).overrideWith((ref) => Stream.value({
+            'invoiceType': 'B2B_GST',
+            'orderNumber': 'B2B-102',
+          })),
+      invoiceBrandingProvider.overrideWith((ref) => branding.stream),
+    ]);
+    addTearDown(() async {
+      container.dispose();
+      await branding.close();
+    });
+
+    final states = StreamController<AsyncValue<InvoiceDocument?>>();
+    addTearDown(states.close);
+    container.listen(provider, (_, next) => states.add(next));
+
+    final error = TimeoutException('Could not load invoice data.');
+    branding.addError(error);
+    final failed = await states.stream
+        .firstWhere((state) => state.hasError)
+        .timeout(const Duration(seconds: 3));
+    expect(failed.error, same(error));
+    expect(failed.asData, isNull);
+
+    final recovered = Completer<InvoiceDocument>();
+    container.listen(provider, (_, next) {
+      final invoice = next.asData?.value;
+      if (invoice != null && !recovered.isCompleted) {
+        recovered.complete(invoice);
+      }
+    });
+    branding.add({'businessName': 'Restored business'});
+    final invoice = await recovered.future.timeout(const Duration(seconds: 3));
+    expect(invoice.html, contains('Restored business'));
+  });
+
   test('only saved B2B invoice designs resolve to a published document', () {
     final order = {
       'invoiceType': 'B2B_GST',
