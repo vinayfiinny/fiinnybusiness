@@ -86,7 +86,7 @@ export default function AdminPage() {
             if (!q) { setLoading(false); return; }
             try {
                 const querySnapshot = await getDocs(q);
-                const usersData = querySnapshot.docs.map(doc => ({
+                const usersData = querySnapshot.docs.map<{ id: string; email?: unknown }>(doc => ({
                     id: doc.id,
                     ...doc.data()
                 }));
@@ -96,7 +96,7 @@ export default function AdminPage() {
                 // equal the Auth UID, e.g. legacy owner accounts).
                 const myDoc = usersData.find(u =>
                     u.id === currentUser?.uid ||
-                    (currentUser?.email && u.email &&
+                    (currentUser?.email && typeof u.email === 'string' &&
                      u.email.toLowerCase() === currentUser.email.toLowerCase())
                 );
                 setSelfDocId(myDoc?.id ?? null);
