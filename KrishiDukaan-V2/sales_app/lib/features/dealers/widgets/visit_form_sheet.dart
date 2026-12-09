@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/location_service.dart';
+import '../../../core/services/directions_service.dart';
 import '../data/dealer.dart';
 import '../data/dealer_visit.dart';
 import 'dealer_status_field.dart';
@@ -86,6 +87,7 @@ class _VisitFormSheetState extends State<VisitFormSheet> {
   Future<void> _capture() async {
     setState(() {
       _locating = true;
+      _geo = null;
       _geoError = null;
     });
     try {
@@ -98,7 +100,8 @@ class _VisitFormSheetState extends State<VisitFormSheet> {
     }
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_locating) return;
     if (_purpose == null) {
       setState(() => _formError = 'Select what this visit was for.');
       return;
@@ -111,6 +114,8 @@ class _VisitFormSheetState extends State<VisitFormSheet> {
       setState(() => _formError = 'Select the dealer status.');
       return;
     }
+    await _capture();
+    if (!mounted) return;
     if (_geo == null) {
       setState(
         () => _formError = _locating
@@ -119,13 +124,40 @@ class _VisitFormSheetState extends State<VisitFormSheet> {
       );
       return;
     }
+    final shop = widget.dealer.geo;
+    final fix = _geo!;
+    if (shop != null) {
+      final km = DirectionsService.haversineKm(shop, fix);
+      if (km > 0.5) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('Check visit location'),
+            content: Text(
+              'Your phone is ${km.toStringAsFixed(1)} km from the saved dealer location. Save this visit at your phone’s current location?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('Go back'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('Save here'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+      }
+    }
     Navigator.pop(
       context,
       VisitDraft(
         purpose: _purpose!,
         purposeOther: _otherController.text,
         notes: _notesController.text,
-        geo: _geo!,
+        geo: fix,
         status: _status!,
         statusChanged: _statusChanged,
       ),
@@ -303,7 +335,7 @@ class _VisitFormSheetState extends State<VisitFormSheet> {
                 Expanded(
                   flex: 2,
                   child: FilledButton(
-                    onPressed: _submit,
+                    onPressed: _locating ? null : _submit,
                     child: const Text('Mark as Visited'),
                   ),
                 ),

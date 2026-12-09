@@ -106,7 +106,19 @@ class DayController extends Notifier<DayState> {
       final visits = await ref
           .read(dealerVisitRepositoryProvider)
           .forDate(uid, session.date);
-      final ordered = sortVisits(visits);
+      final ordered = sortVisits(
+        visits
+            .where(
+              (visit) =>
+                  visit.daySessionId == session.id ||
+                  (visit.daySessionId == null &&
+                      !(visit.visitedAt?.isBefore(
+                            session.startedAt ?? DateTime(0),
+                          ) ??
+                          false)),
+            )
+            .toList(),
+      );
       // Stop recording before reading the breadcrumbs so the list is final.
       await RouteTracker.stop();
       trackingStopped = true;
@@ -130,7 +142,11 @@ class DayController extends Notifier<DayState> {
       } catch (_) {}
 
       _refresh();
-      state = const DayState();
+      state = route == null
+          ? const DayState(
+              error: 'Day ended. Road distance could not be calculated.',
+            )
+          : const DayState();
       return true;
     } on LocationException catch (e) {
       if (trackingStopped) unawaited(RouteTracker.ensureRunning(session.id));
@@ -150,6 +166,7 @@ class DayController extends Notifier<DayState> {
   void _refresh() {
     ref.invalidate(currentSessionProvider);
     ref.invalidate(sessionHistoryProvider);
+    ref.invalidate(sessionsInRangeProvider);
     ref.invalidate(todayAttendanceProvider);
     ref.invalidate(todayVisitsProvider);
   }

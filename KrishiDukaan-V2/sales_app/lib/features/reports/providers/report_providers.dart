@@ -30,7 +30,8 @@ class SalesReport {
   final int dealersCovered;
   final int daysWorked;
   final int totalMinutes;
-  final double totalDistanceKm;
+  final double? totalDistanceKm;
+  final int missingDistances;
   final double expenseTotal;
   final double expensePending;
 
@@ -47,6 +48,7 @@ class SalesReport {
     required this.daysWorked,
     required this.totalMinutes,
     required this.totalDistanceKm,
+    required this.missingDistances,
     required this.expenseTotal,
     required this.expensePending,
     required this.visitsByDate,
@@ -101,6 +103,7 @@ final salesReportProvider = FutureProvider<SalesReport>((ref) async {
 
   final totals = ExpenseTotals.of(expenses);
 
+  final distances = sessions.map((s) => s.totalDistanceKm).whereType<double>();
   return SalesReport(
     range: range,
     visitCount: visits.length,
@@ -110,10 +113,12 @@ final salesReportProvider = FutureProvider<SalesReport>((ref) async {
       0,
       (sum, s) => sum + (s.totalWorkingMinutes ?? 0),
     ),
-    totalDistanceKm: sessions.fold<double>(
-      0,
-      (sum, s) => sum + (s.totalDistanceKm ?? 0),
-    ),
+    totalDistanceKm: distances.isEmpty
+        ? null
+        : distances.reduce((a, b) => a + b),
+    missingDistances: sessions
+        .where((s) => s.isCompleted && s.totalDistanceKm == null)
+        .length,
     expenseTotal: totals.total,
     expensePending: totals.pending,
     visitsByDate: byDate,

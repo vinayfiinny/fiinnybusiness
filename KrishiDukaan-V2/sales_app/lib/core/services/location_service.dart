@@ -52,7 +52,20 @@ class LocationService {
           timeLimit: Duration(seconds: 20),
         ),
       );
+      final age = DateTime.now().difference(pos.timestamp);
+      if (age > const Duration(minutes: 2) ||
+          age < const Duration(seconds: -30) ||
+          !pos.accuracy.isFinite ||
+          pos.accuracy <= 0 ||
+          pos.accuracy > 200 ||
+          pos.isMocked) {
+        throw const LocationException(
+          'A fresh, precise location is needed. Enable precise location and try again outdoors.',
+        );
+      }
       return LatLngPoint(pos.latitude, pos.longitude);
+    } on LocationException {
+      rethrow;
     } catch (_) {
       // A cached fix may be hours old. Never use it for a visit or end-day
       // stamp, since it would add a false leg to the calculated route.

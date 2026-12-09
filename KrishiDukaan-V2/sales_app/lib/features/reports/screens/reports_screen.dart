@@ -150,16 +150,22 @@ class ReportsScreen extends ConsumerWidget {
                           Expanded(
                             child: _Metric(
                               icon: Icons.route_rounded,
-                              label: 'Distance',
-                              value: report.totalDistanceKm == 0
-                                  ? '—'
-                                  : '${report.totalDistanceKm.toStringAsFixed(0)} km',
+                              label: report.missingDistances == 0
+                                  ? 'Distance'
+                                  : 'Recorded distance',
+                              value: FormatUtils.distance(
+                                report.totalDistanceKm,
+                              ),
                               color: AppColors.info,
                             ),
                           ),
                         ],
                       ),
 
+                      if (report.missingDistances > 0)
+                        Text(
+                          'Distance unavailable for ${FormatUtils.plural(report.missingDistances, "completed session")}.',
+                        ),
                       const SizedBox(height: 26),
                       const SectionLabel('Expenses'),
                       Row(
