@@ -74,26 +74,41 @@ void main() {
     test('round-off to rupee with JS rounding', () {
       final t = b2bTotals([
         B2bLine(description: 'Urea', qty: 3, rate: 266.5, gstPct: 5),
-      ], discount: 0);
+      ]);
       // gross 799.5 → net 800, round-off +0.5 (JS rounds half up)
       expect(t.netAmount, 800);
       expect(t.roundOff, closeTo(0.5, 1e-9));
       expect(t.taxable + t.totalTax, closeTo(799.5, 1e-9));
     });
 
-    test('discount and floor at zero', () {
-      final t = b2bTotals(
-          [B2bLine(description: 'X', qty: 1, rate: 100, gstPct: 0)],
-          discount: 250);
-      expect(t.netAmount, 0);
-      expect(t.discount, 250);
+    test('each product discount reduces taxable value before GST', () {
+      final discounted = B2bLine(qty: 2, rate: 118, gstPct: 18, discountPct: 12.5);
+      final regular = B2bLine(qty: 1, rate: 105, gstPct: 5);
+      final totals = b2bTotals([discounted, regular]);
+
+      expect(discounted.discount, 29.5);
+      expect(discounted.gross, 206.5);
+      expect(regular.gross, 105);
+      expect(totals.productDiscount, 29.5);
+      expect(totals.taxable, closeTo(275, 1e-9));
+      expect(totals.totalTax, closeTo(36.5, 1e-9));
+      expect(totals.netAmount, 312);
     });
 
-    test('negative discount ignored', () {
-      final t = b2bTotals(
-          [B2bLine(description: 'X', qty: 1, rate: 100, gstPct: 0)],
-          discount: -20);
-      expect(t.netAmount, 100);
+    test('a 100 percent line discount zeroes the amount and tax', () {
+      final line = B2bLine(qty: 1, rate: 118, gstPct: 18, discountPct: 100);
+      final totals = b2bTotals([line]);
+      expect(line.hasValidDiscount, isTrue);
+      expect(totals.productDiscount, 118);
+      expect(totals.taxable, 0);
+      expect(totals.totalTax, 0);
+      expect(totals.netAmount, 0);
+    });
+
+    test('out-of-range and non-finite discounts fail validation', () {
+      for (final value in [-0.01, 100.001, double.nan, double.infinity]) {
+        expect(B2bLine(discountPct: value).hasValidDiscount, isFalse);
+      }
     });
 
     test('settlement', () {

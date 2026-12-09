@@ -496,7 +496,6 @@ class BillingRepository {
   Future<SaleResult> createB2bInvoice(
     B2bHeader h,
     List<B2bLine> rows, {
-    required double discount,
     required double previousBalance,
     required Map<String, String> productIdByName,
   }) async {
@@ -506,8 +505,16 @@ class BillingRepository {
     }
     if (h.buyerName.trim().isEmpty) throw BillingException('Enter the buyer name.');
     if (active.isEmpty) throw BillingException('Please add at least one item.');
-    if (active.any((r) => !(r.qty > 0))) {
+    if (active.any((r) => !r.qty.isFinite || r.qty <= 0)) {
       throw BillingException('Every item needs a quantity above zero.');
+    }
+    if (active.any((r) => !r.hasValidDiscount)) {
+      throw BillingException('Enter a discount between 0% and 100% for every item.');
+    }
+    if (active.any((r) => !r.rate.isFinite || r.rate < 0 ||
+        !r.gstPct.isFinite || r.gstPct < 0 ||
+        !r.gross.isFinite || !r.discount.isFinite)) {
+      throw BillingException('Check the rate and GST percentage for every item.');
     }
     final gstErr = gstinError(h.buyerGstin);
     if (gstErr != null) throw BillingException(gstErr);
@@ -517,7 +524,7 @@ class BillingRepository {
         ? r.productId
         : (productIdByName[r.description.trim().toLowerCase()] ?? '');
 
-    final totals = b2bTotals(active, discount: discount);
+    final totals = b2bTotals(active);
     final net = totals.netAmount;
     final settle = b2bSettlement(h.modeOfPayment, net);
     final isCash = h.modeOfPayment == 'Cash';
@@ -580,13 +587,17 @@ class BillingRepository {
                 'quantity': r.qty,
                 'rate': r.rate,
                 'grossAmount': r.gross,
+                'discountPct': r.discountPct,
+                'discountLineAmt': round2(r.discount),
               }
           ],
           'taxableValue': totals.taxable,
           'cgst': totals.cgst,
           'sgst': totals.sgst,
           'totalTax': totals.totalTax,
-          'discountAmount': totals.discount,
+          // The product discounts are already reflected in gross and tax.
+          'discountAmount': 0,
+          'totalProductDiscount': totals.productDiscount,
           'roundOff': totals.roundOff,
           'netAmount': net,
           'grandTotal': net,

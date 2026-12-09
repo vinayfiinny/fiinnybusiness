@@ -10,7 +10,9 @@ import '../auth/auth_repository.dart';
 import '../catalog/catalog_repository.dart';
 import '../catalog/product.dart';
 import '../catalog/product_picker_sheet.dart';
+import '../catalog/product_search_field.dart';
 import '../customers/customer.dart';
+import '../customers/customer_name_field.dart';
 import '../customers/customer_picker_sheet.dart';
 import '../customers/customers_repository.dart';
 import 'bill_detail_screen.dart';
@@ -58,7 +60,7 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
   final _buyerGstin = TextEditingController();
   final _terms = TextEditingController();
   final _salesman = TextEditingController();
-  final _discount = TextEditingController();
+  final _productQuery = TextEditingController();
   final _prevBalance = TextEditingController();
   bool _balanceLoading = false;
   bool _busy = false;
@@ -75,7 +77,7 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
   @override
   void dispose() {
     for (final c in [
-      _buyerName, _buyerContact, _buyerAddress, _buyerGstin, _terms, _salesman, _discount, _prevBalance
+      _buyerName, _buyerContact, _buyerAddress, _buyerGstin, _terms, _salesman, _productQuery, _prevBalance
     ]) {
       c.dispose();
     }
@@ -97,6 +99,7 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
     _buyerContact.text = c.phone;
     _buyerAddress.text = c.b2bAddress;
     _buyerGstin.text = c.gstin;
+    _prevBalance.clear();
     _loadBalance(c);
   }
 
@@ -106,12 +109,14 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
     setState(() => _balanceLoading = true);
     try {
       final v = await repo.partnerOutstanding(c.id);
-      if (mounted) _prevBalance.text = editNum(round2(v));
+      if (mounted && _h.retailerId == c.id) _prevBalance.text = editNum(round2(v));
     } catch (_) {
       // Same fallback as the web: the cached counter on the retailer doc.
-      if (mounted) _prevBalance.text = editNum(round2(c.outstandingAmount));
+      if (mounted && _h.retailerId == c.id) _prevBalance.text = editNum(round2(c.outstandingAmount));
     } finally {
-      if (mounted) setState(() => _balanceLoading = false);
+      if (mounted && _h.retailerId == c.id) {
+        setState(() => _balanceLoading = false);
+      }
     }
   }
 
@@ -123,6 +128,7 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
   void _unlinkBuyer() {
     setState(() {
       _h.retailerId = '';
+      _balanceLoading = false;
       for (final c in [_buyerName, _buyerContact, _buyerAddress, _buyerGstin, _prevBalance]) {
         c.clear();
       }
@@ -131,7 +137,11 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
 
   Future<void> _addProduct() async {
     final p = await pickProduct(context, PriceMode.b2b);
-    if (p == null || !mounted) return;
+    if (p != null && mounted) await _addCatalogProduct(p);
+  }
+
+  Future<void> _addCatalogProduct(Product p) async {
+    _productQuery.clear();
     final row = B2bLine(
       productId: p.id,
       description: p.name,
@@ -144,13 +154,17 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
       expDate: p.expiryDate,
     );
     setState(() => _rows.add(row));
-    _fillBatch(row);
     await _editRow(row);
+    // Keep a batch or expiry the user explicitly entered in the line editor.
+    if (mounted && row.batchNo == p.batchNumber && row.expDate == p.expiryDate) {
+      await _fillBatch(row);
+    }
   }
 
   Future<void> _fillBatch(B2bLine row) async {
     final user = ref.read(appUserProvider).valueOrNull;
     if (user == null || !user.can.canViewBatches || row.productId.isEmpty || !_batchFilled.add(row)) return;
+    final initialBatch = (row.batchNo, row.expDate);
     try {
       final batches = await ref.read(catalogRepositoryProvider)!.batchesFor(row.productId);
       final live = batches.where((b) => b.quantity > 0).toList()
@@ -160,7 +174,10 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
           if (b.expiryDate.isEmpty) return -1;
           return a.expiryDate.compareTo(b.expiryDate);
         });
-      if (live.isEmpty || !mounted) return;
+      if (live.isEmpty || !mounted || !_rows.contains(row) ||
+          initialBatch != (row.batchNo, row.expDate)) {
+        return;
+      }
       setState(() {
         row.batchNo = live.first.batchNumber;
         row.expDate = live.first.expiryDate;
@@ -214,7 +231,6 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
       final r = await repo.createB2bInvoice(
         _h,
         _rows,
-        discount: parseAmount(_discount.text),
         previousBalance: parseAmount(_prevBalance.text),
         productIdByName: byName,
       );
@@ -242,8 +258,7 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final t = b2bTotals(_rows.where((r) => r.isActive).toList(),
-        discount: parseAmount(_discount.text));
+    final t = b2bTotals(_rows.where((r) => r.isActive).toList());
     final prev = parseAmount(_prevBalance.text);
     final salesPeople = ref.watch(_salesPeopleProvider).valueOrNull ?? const <SalesPerson>[];
     final transporters = ref.watch(_transportersProvider).valueOrNull ?? const <Transporter>[];
@@ -281,11 +296,18 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
                     label: const Text('Find'),
                   ),
                 ]),
-                TextField(
+                CustomerNameField(
                   controller: _buyerName,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(labelText: 'Buyer / firm name *', isDense: true),
-                  onChanged: (_) => setState(() {}),
+                  label: 'Buyer / firm name *',
+                  onSelected: (customer) =>
+                      setState(() => _applyBuyer(customer)),
+                  onChanged: (_) => setState(() {
+                    if (_h.retailerId.isNotEmpty) {
+                      _h.retailerId = '';
+                      _balanceLoading = false;
+                      _prevBalance.clear();
+                    }
+                  }),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -406,8 +428,13 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
                     label: const Text('Add'),
                   ),
                 ])),
+            ProductSearchField(
+              controller: _productQuery,
+              onSelected: _addCatalogProduct,
+            ),
+            const SizedBox(height: 10),
             if (_rows.isEmpty)
-              const EmptyNote('No items yet. Tap "Add" to pick a product.')
+              const EmptyNote('Search for a product or tap Add to browse.')
             else
               for (final r in _rows) ...[
                 _RowCard(
@@ -420,26 +447,18 @@ class _B2bInvoiceScreenState extends ConsumerState<B2bInvoiceScreen> {
             const SizedBox(height: 6),
             Panel(
               child: Column(children: [
-                Row(children: [
-                  Expanded(
-                    child: AmountField(
-                        controller: _discount, label: 'Discount', onChanged: (_) => setState(() {})),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: AmountField(
-                      controller: _prevBalance,
-                      label: 'Previous balance',
-                      helper: _balanceLoading ? 'Calculating…' : 'Live from ledger',
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ),
-                ]),
+                AmountField(
+                  controller: _prevBalance,
+                  label: 'Previous balance',
+                  helper: _balanceLoading ? 'Calculating…' : 'Live from ledger',
+                  onChanged: (_) => setState(() {}),
+                ),
                 const SizedBox(height: 10),
                 KvRow('Taxable value', fmtInr2(t.taxable)),
                 KvRow('CGST', fmtInr2(t.cgst)),
                 KvRow('SGST', fmtInr2(t.sgst)),
-                if (t.discount > 0) KvRow('Discount', '− ${fmtInr2(t.discount)}'),
+                if (t.productDiscount > 0)
+                  KvRow('Product discounts', '− ${fmtInr2(t.productDiscount)}'),
                 KvRow('Round off', fmtInr2(t.roundOff)),
                 const Divider(height: 16),
                 KvRow('Net amount', fmtInr2(t.netAmount), bold: true, size: 15),
@@ -497,6 +516,11 @@ class _RowCard extends StatelessWidget {
                   '${r.productId.isEmpty ? '  ·  not in stock list' : ''}',
                   style: TextStyle(fontSize: 11.5, color: bad ? AppColors.critical : AppColors.inkMute),
                 ),
+                if (r.discountPct > 0)
+                  Text(
+                    '${editNum(r.discountPct)}% discount · −${fmtInr2(round2(r.discount))}',
+                    style: TextStyle(fontSize: 11.5, color: AppColors.good),
+                  ),
               ]),
             ),
             Text(fmtInr2(r.gross), style: kTabular.copyWith(fontSize: 13.5, fontWeight: FontWeight.w700)),
@@ -530,22 +554,53 @@ class _RowEditorState extends State<_RowEditor> {
   late final _per = TextEditingController(text: widget.row.per);
   late final _batch = TextEditingController(text: widget.row.batchNo);
   late final _exp = TextEditingController(text: widget.row.expDate);
+  late final _discount = TextEditingController(text: editNum(widget.row.discountPct));
+  Product? _selectedProduct;
 
   @override
   void dispose() {
-    for (final c in [_desc, _qty, _rate, _gst, _per, _batch, _exp]) {
+    for (final c in [_desc, _qty, _rate, _gst, _per, _batch, _exp, _discount]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  void _apply() {
+  B2bLine get _pricing => B2bLine(
+        qty: parseAmount(_qty.text),
+        rate: parseAmount(_rate.text),
+        gstPct: parseAmount(_gst.text),
+        discountPct: _discount.text.trim().isEmpty
+            ? 0
+            : double.tryParse(_discount.text.trim()) ?? double.nan,
+      );
+
+  void _chooseProduct(Product product) {
+    setState(() {
+      _selectedProduct = product;
+      _desc.text = product.name;
+      if (parseAmount(_qty.text) <= 0) _qty.text = '1';
+      _rate.text = editNum(product.b2bRate);
+      final gst = product.gstPct;
+      _gst.text = editNum(gst == null || gst == 0 ? 5 : gst);
+      _per.text = product.baseUnit;
+      _batch.text = product.batchNumber;
+      _exp.text = product.expiryDate;
+    });
+  }
+
+  void _apply(B2bLine pricing) {
     final r = widget.row;
-    if (r.productId.isEmpty) r.description = _desc.text.trim();
+    final product = _selectedProduct;
+    if (product != null) {
+      r.productId = product.id;
+      r.mfgCompany = product.mfgCompany;
+    }
     r
-      ..qty = parseAmount(_qty.text)
-      ..rate = parseAmount(_rate.text)
-      ..gstPct = parseAmount(_gst.text)
+      ..description = _desc.text.trim()
+      ..qty = pricing.qty
+      ..rate = pricing.rate
+      ..gstPct = pricing.gstPct
+      ..discountPct = pricing.discountPct
       ..per = _per.text.trim().isEmpty ? 'Nos' : _per.text.trim()
       ..batchNo = _batch.text.trim()
       ..expDate = _exp.text.trim();
@@ -554,23 +609,30 @@ class _RowEditorState extends State<_RowEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final linked = widget.row.productId.isNotEmpty;
-    final gross = parseAmount(_qty.text) * parseAmount(_rate.text);
+    final linked = widget.row.productId.isNotEmpty || _selectedProduct != null;
+    final pricing = _pricing;
+    final validAmount = pricing.gross.isFinite && pricing.discount.isFinite &&
+        pricing.rate >= 0 && pricing.gstPct.isFinite && pricing.gstPct >= 0;
+    final canApply = pricing.hasValidDiscount && validAmount && pricing.qty > 0 &&
+        _desc.text.trim().isNotEmpty;
     return Padding(
       padding: EdgeInsets.fromLTRB(18, 0, 18, MediaQuery.viewInsetsOf(context).bottom + 18),
       child: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (linked)
-            Text(widget.row.description,
+            Text(_desc.text,
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.ink))
           else
-            TextField(
+            ProductSearchField(
               controller: _desc,
               autofocus: widget.isNew,
               decoration: const InputDecoration(
-                  labelText: 'Item description',
-                  helperText: 'Custom lines do not reduce stock unless the name matches a product exactly.',
-                  isDense: true),
+                labelText: 'Item description',
+                helperText: 'Choose a product or enter a custom item.',
+                isDense: true,
+              ),
+              onSelected: _chooseProduct,
+              onChanged: (_) => setState(() {}),
             ),
           const SizedBox(height: 12),
           Row(children: [
@@ -588,7 +650,13 @@ class _RowEditorState extends State<_RowEditor> {
           Row(children: [
             Expanded(child: AmountField(controller: _rate, label: 'Rate (incl. GST)', onChanged: (_) => setState(() {}))),
             const SizedBox(width: 10),
-            SizedBox(width: 90, child: AmountField(controller: _gst, label: 'GST %', prefix: null)),
+            SizedBox(
+              width: 90,
+              child: AmountField(
+                controller: _gst, label: 'GST %', prefix: null,
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
           ]),
           const SizedBox(height: 10),
           Row(children: [
@@ -597,11 +665,29 @@ class _RowEditorState extends State<_RowEditor> {
             Expanded(child: TextField(controller: _exp, decoration: const InputDecoration(labelText: 'Expiry (YYYY-MM)', isDense: true))),
           ]),
           const SizedBox(height: 12),
-          KvRow('Gross amount', fmtInr2(gross), bold: true),
+          TextField(
+            controller: _discount,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: decimalInput,
+            decoration: InputDecoration(
+              labelText: 'Discount %',
+              hintText: '0',
+              suffixText: '%',
+              isDense: true,
+              errorText: pricing.hasValidDiscount ? null : 'Enter 0 to 100',
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 12),
+          if (pricing.hasValidDiscount && validAmount) ...[
+            if (pricing.discountPct > 0)
+              KvRow('Product discount', '− ${fmtInr2(round2(pricing.discount))}'),
+            KvRow('Line amount (incl. GST)', fmtInr2(round2(pricing.gross)), bold: true),
+          ],
           const SizedBox(height: 12),
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-            onPressed: _apply,
+            onPressed: canApply ? () => _apply(pricing) : null,
             child: Text(widget.isNew ? 'Add line' : 'Done'),
           ),
         ]),

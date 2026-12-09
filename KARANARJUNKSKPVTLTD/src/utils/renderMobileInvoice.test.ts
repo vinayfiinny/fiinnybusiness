@@ -12,7 +12,7 @@ runInNewContext(bundle, context);
 const order = {
     invoiceType: 'B2B_GST',
     orderNumber: 'B2B-0007',
-    lineItems: [{ itemDescription: 'Fertilizer', batchNo: 'A-10', discountPct: 12, grossAmount: 1234.56 }],
+    lineItems: [{ itemDescription: 'Fertilizer', batchNo: 'A-10', discountPct: 12, discountLineAmt: 168.35, grossAmount: 1234.56 }],
     netAmount: 1234.56,
 };
 
@@ -43,8 +43,28 @@ describe('mobile published B2B invoices', () => {
         const agrimass = context.ErpInvoice.renderMobileInvoice(order, businesses[1][0], second);
         expect(agrimass).toContain('tenant2.png');
         expect(agrimass.indexOf('Trade Discount %')).toBeLessThan(agrimass.indexOf('>Product<'));
-        expect(agrimass).toContain('>12<');
+        expect(agrimass).toContain('>12%<br>₹168.35<');
         expect(agrimass).not.toContain('A-10');
+    });
+
+    it('honors a hidden discount column and shows the zero amount for fully discounted lines', () => {
+        const fullDiscount = {
+            ...order,
+            lineItems: [{ ...order.lineItems[0], discountPct: 100, discountLineAmt: 1234.56, grossAmount: 0 }],
+            netAmount: 0,
+        };
+        const design = getDefaultInvoiceDesign('b2b_a4');
+        design.version = 1;
+        const visible = context.ErpInvoice.renderMobileInvoice(fullDiscount, null, design);
+        expect(visible).toContain('>100%<br>₹1,234.56<');
+        expect(visible).toContain('>0.00<');
+
+        design.columns = design.columns.map(column =>
+            column.fieldKey === 'discountPct' ? { ...column, show: false } : column,
+        );
+        const hidden = context.ErpInvoice.renderMobileInvoice(fullDiscount, null, design);
+        expect(hidden).not.toContain('100%<br>');
+        expect(hidden).not.toContain('₹1,234.56');
     });
 
     it('reflows a saved A5 design to A4 with the same customized fields', () => {

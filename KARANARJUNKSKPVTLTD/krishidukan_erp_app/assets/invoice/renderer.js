@@ -147,6 +147,14 @@ var ErpInvoice = (function(exports) {
   function esc$1(s) {
     return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
+  function invoiceLineDiscountHtml(rawPercent, rawAmount) {
+    const percent = Number(rawPercent);
+    const amount = Number(rawAmount);
+    return [
+      Number.isFinite(percent) && percent > 0 ? percent + "%" : "",
+      Number.isFinite(amount) && amount > 0 ? "₹" + fmt(amount) : ""
+    ].filter(Boolean).join("<br>");
+  }
   function buildB2BInvoiceHtml(o, branding) {
     const sellerName = branding?.businessName || "Your Business Name";
     const netAmount = Number(o.netAmount ?? o.grandTotal ?? 0);
@@ -174,8 +182,8 @@ var ErpInvoice = (function(exports) {
             <td style="text-align:center;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${esc$1(r.boxQty)}</td>
             <td style="text-align:center;font-weight:600;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${esc$1(r.quantity)}</td>
             <td style="text-align:center;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${esc$1(r.rate)}</td>
-            <td style="text-align:center;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${Number(r.discountPct) > 0 ? `${r.discountPct}%` : ""}</td>
-            <td style="text-align:center;font-weight:600;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${r.grossAmount ? fmt(Number(r.grossAmount)) : ""}</td>
+            <td style="text-align:center;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${invoiceLineDiscountHtml(r.discountPct, r.discountLineAmt)}</td>
+            <td style="text-align:center;font-weight:600;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${r.grossAmount ? fmt(Number(r.grossAmount)) : Number(r.discountPct) > 0 ? "0.00" : ""}</td>
         </tr>`).join("");
     const html = `<!DOCTYPE html>
 <html>
@@ -465,7 +473,11 @@ var ErpInvoice = (function(exports) {
     const colLabel = (c) => esc(c.label || getInvoiceField(c.fieldKey)?.defaultLabel || c.fieldKey);
     const cellValue = (c, r, idx) => {
       if (c.fieldKey === "serialNo") return String(idx + 1);
+      if (c.fieldKey === "discountPct") return invoiceLineDiscountHtml(r.discountPct, r.discountLineAmt);
       const raw = r[c.fieldKey];
+      if (c.fieldKey === "grossAmount" && Number(raw) === 0 && Number(r.discountPct) > 0) {
+        return money(0);
+      }
       if (c.format === "currency") return raw ? money(Number(raw)) : "";
       return esc(raw == null ? "" : String(raw));
     };

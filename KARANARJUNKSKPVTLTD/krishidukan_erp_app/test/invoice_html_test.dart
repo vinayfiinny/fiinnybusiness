@@ -75,6 +75,36 @@ void main() {
     expect(buildPortalInvoiceHtml(bills[1], branding),
         File('$dir/1.html').readAsStringSync());
   });
+  test('a discounted A4 invoice prints the saved percent and rupee amount', () {
+    final html = buildPortalInvoiceHtml({
+      'invoiceType': 'B2B_GST',
+      'lineItems': [
+        {
+          'itemDescription': 'Fertilizer',
+          'discountPct': 12.5,
+          'discountLineAmt': 29.5,
+          'grossAmount': 206.5,
+        },
+        {
+          'itemDescription': 'Sample',
+          'discountPct': 100,
+          'discountLineAmt': 50,
+          'grossAmount': 0,
+        },
+      ],
+      'totalProductDiscount': 79.5,
+      'discountAmount': 0,
+      'netAmount': 207,
+    }, null);
+
+    expect(html, contains('>Discount</th>'));
+    expect(html, contains('12.5%<br>₹29.50'));
+    expect(html, contains('100%<br>₹50.00'));
+    expect(html, contains('class="value gross">0.00'));
+    expect(html, contains('<span>Discount (-)</span><span>79.50</span>'));
+    expect(html, contains('colspan="10"'));
+  });
+
   test('the on-screen copy changes only the viewport line', () {
     final html = buildPortalInvoiceHtml(bills[0], branding);
     final shown = screenHtml(html);

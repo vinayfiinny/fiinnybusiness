@@ -123,6 +123,7 @@ class _BillDetailScreenState extends ConsumerState<BillDetailScreen> {
         .whereType<Map>()
         .map((m) => m.cast<String, dynamic>())
         .toList();
+    final productDiscount = dbl(o['totalProductDiscount'] ?? o['discountAmount']);
     final void_ = o['deleted'] == true || str(o['status']).toLowerCase() == 'cancelled';
     final stateColor = switch (bill.paymentState) {
       PaymentState.paid => AppColors.good,
@@ -166,6 +167,17 @@ class _BillDetailScreenState extends ConsumerState<BillDetailScreen> {
                             '${str(li['batchNo']).isNotEmpty ? '  ·  B ${str(li['batchNo'])}' : ''}',
                             style: TextStyle(fontSize: 11.5, color: AppColors.inkMute),
                           ),
+                          if (isB2b &&
+                              (dbl(li['discountPct']) > 0 || dbl(li['discountLineAmt']) > 0))
+                            Text(
+                              [
+                                if (dbl(li['discountPct']) > 0)
+                                  '${editNum(dbl(li['discountPct']))}% discount',
+                                if (dbl(li['discountLineAmt']) > 0)
+                                  '−${fmtInr2(dbl(li['discountLineAmt']))}',
+                              ].join(' · '),
+                              style: TextStyle(fontSize: 11.5, color: AppColors.good),
+                            ),
                         ]),
                       ),
                       Text(fmtInr2(dbl(isB2b ? li['grossAmount'] : li['amount'])),
@@ -180,7 +192,7 @@ class _BillDetailScreenState extends ConsumerState<BillDetailScreen> {
                 if (isB2b) ...[
                   KvRow('Taxable value', fmtInr2(dbl(o['taxableValue']))),
                   KvRow('CGST + SGST', fmtInr2(dbl(o['totalTax']))),
-                  if (dbl(o['discountAmount']) > 0) KvRow('Discount', '− ${fmtInr2(dbl(o['discountAmount']))}'),
+                  if (productDiscount > 0) KvRow('Discount', '− ${fmtInr2(productDiscount)}'),
                   if (dbl(o['roundOff']) != 0) KvRow('Round off', fmtInr2(dbl(o['roundOff']))),
                 ] else ...[
                   KvRow('Bill total', fmtInr2(dbl(o['subtotal']))),

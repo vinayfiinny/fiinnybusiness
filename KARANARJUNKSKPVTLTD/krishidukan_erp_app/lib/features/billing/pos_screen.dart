@@ -11,7 +11,9 @@ import '../catalog/barcode_scanner_screen.dart';
 import '../catalog/catalog_repository.dart';
 import '../catalog/product.dart';
 import '../catalog/product_picker_sheet.dart';
+import '../catalog/product_search_field.dart';
 import '../customers/customer.dart';
+import '../customers/customer_name_field.dart';
 import '../customers/customer_picker_sheet.dart';
 import '../customers/customers_repository.dart';
 import 'bill_detail_screen.dart';
@@ -44,6 +46,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   final _labour = TextEditingController();
   final _discount = TextEditingController();
   final _billNote = TextEditingController();
+  final _productQuery = TextEditingController();
 
   String? _retailerId;
   String? _autoMatchedPhone;
@@ -65,7 +68,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   @override
   void dispose() {
     for (final c in [
-      _name, _phone, _village, _pin, _transport, _labour, _discount, _billNote
+      _name, _phone, _village, _pin, _transport, _labour, _discount, _billNote, _productQuery
     ]) {
       c.dispose();
     }
@@ -384,6 +387,14 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                   icon: const Icon(Icons.add_rounded, size: 18),
                   label: const Text('Add item'),
                 )),
+            ProductSearchField(
+              controller: _productQuery,
+              onSelected: (product) {
+                _productQuery.clear();
+                _addProduct(product);
+              },
+            ),
+            const SizedBox(height: 10),
             if (_lines.isEmpty)
               _EmptyCart(onAdd: _pick, onScan: _scan)
             else
@@ -471,11 +482,10 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 labelText: 'Phone', isDense: true, prefixIcon: Icon(Icons.call_outlined, size: 18)),
           ),
           const SizedBox(height: 10),
-          TextField(
+          CustomerNameField(
             controller: _name,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(
-                labelText: 'Name (blank = Walk-in Customer)', isDense: true),
+            label: 'Name (blank = Walk-in Customer)',
+            onSelected: (customer) => setState(() => _applyCustomer(customer)),
             onEditingComplete: () {
               FocusScope.of(context).nextFocus();
               if (_retailerId == null && _name.text.trim().isNotEmpty) _refreshOutstanding();

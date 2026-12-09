@@ -24,7 +24,7 @@ import type { InvoiceTemplateBranding } from '../types/invoiceTemplate';
 import type { InvoiceDesign, InvoiceColumn } from '../types/invoiceDesign';
 import { numberToWords } from './numberToWords';
 import { getInvoiceField, withDesignDefaults } from '../config/invoiceFieldRegistry';
-import { buildB2BInvoiceHtml } from './b2bInvoiceHtml';
+import { buildB2BInvoiceHtml, invoiceLineDiscountHtml } from './b2bInvoiceHtml';
 
 type Order = Record<string, any>;
 type Branding = Partial<InvoiceTemplateBranding> | null | undefined;
@@ -181,7 +181,11 @@ function renderDesignedInvoiceHtml(
         esc(c.label || getInvoiceField(c.fieldKey)?.defaultLabel || c.fieldKey);
     const cellValue = (c: InvoiceColumn, r: any, idx: number): string => {
         if (c.fieldKey === 'serialNo') return String(idx + 1);
+        if (c.fieldKey === 'discountPct') return invoiceLineDiscountHtml(r.discountPct, r.discountLineAmt);
         const raw = r[c.fieldKey];
+        if (c.fieldKey === 'grossAmount' && Number(raw) === 0 && Number(r.discountPct) > 0) {
+            return money(0);
+        }
         if (c.format === 'currency') return raw ? money(Number(raw)) : '';
         return esc(raw == null ? '' : String(raw));
     };

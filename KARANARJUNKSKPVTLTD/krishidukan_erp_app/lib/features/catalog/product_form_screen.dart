@@ -6,6 +6,8 @@ import '../../widgets/form_bits.dart';
 import 'barcode_scanner_screen.dart';
 import 'catalog_repository.dart';
 import 'product.dart';
+import 'product_search_field.dart';
+import 'products_screen.dart' show ProductDetailScreen;
 
 const _gstRates = [0.0, 5.0, 12.0, 18.0, 28.0];
 
@@ -121,11 +123,16 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(14, 6, 14, 30),
           children: [
-            TextFormField(
+            ProductSearchField(
               controller: _name,
-              textCapitalization: TextCapitalization.words,
+              excludeId: widget.product?.id,
               decoration: const InputDecoration(labelText: 'Product name *', isDense: true),
               validator: _required,
+              onSelected: (product) => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ProductDetailScreen(productId: product.id),
+                ),
+              ),
             ),
             const SizedBox(height: 12),
             TextFormField(

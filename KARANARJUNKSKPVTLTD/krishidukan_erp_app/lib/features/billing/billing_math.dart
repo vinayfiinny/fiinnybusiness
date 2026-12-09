@@ -158,6 +158,7 @@ class B2bLine {
     this.per = 'Nos',
     this.qty = 0,
     this.rate = 0,
+    this.discountPct = 0,
   });
 
   String productId;
@@ -169,8 +170,12 @@ class B2bLine {
   String per;
   double qty;
   double rate;
+  double discountPct;
 
-  double get gross => rate * qty;
+  double get discount => qty * rate * discountPct / 100;
+  double get gross => qty * rate * (1 - discountPct / 100);
+  bool get hasValidDiscount =>
+      discountPct.isFinite && discountPct >= 0 && discountPct <= 100;
   bool get isActive => description.trim().isNotEmpty || rate != 0;
 }
 
@@ -178,7 +183,7 @@ class B2bTotals {
   const B2bTotals({
     required this.taxable,
     required this.cgst,
-    required this.discount,
+    required this.productDiscount,
     required this.roundOff,
     required this.netAmount,
   });
@@ -187,26 +192,26 @@ class B2bTotals {
   final double cgst;
   double get sgst => cgst;
   double get totalTax => cgst * 2;
-  final double discount;
+  final double productDiscount;
   final double roundOff;
   final double netAmount;
 }
 
-/// Gross is GST-inclusive; taxable backed out per line, CGST = SGST. Net is
-/// rounded to the rupee (JS Math.round) and never below zero.
-B2bTotals b2bTotals(List<B2bLine> lines, {double discount = 0}) {
-  var taxable = 0.0, cgst = 0.0;
+/// Apply each line percentage to the GST-inclusive rate before backing out
+/// taxable value and CGST/SGST. Match the web invoice's rupee rounding.
+B2bTotals b2bTotals(List<B2bLine> lines) {
+  var taxable = 0.0, cgst = 0.0, productDiscount = 0.0;
   for (final l in lines) {
     final t = l.gross / (1 + l.gstPct / 100);
+    productDiscount += l.discount;
     taxable += t;
     cgst += t * (l.gstPct / 2) / 100;
   }
-  final d = math.max(0.0, discount);
-  final raw = taxable + cgst * 2 - d;
+  final raw = taxable + cgst * 2;
   return B2bTotals(
     taxable: taxable,
     cgst: cgst,
-    discount: d,
+    productDiscount: round2(productDiscount),
     roundOff: jsRound(raw) - raw,
     netAmount: math.max(0, jsRound(raw)),
   );

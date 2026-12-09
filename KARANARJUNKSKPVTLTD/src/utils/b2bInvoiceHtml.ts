@@ -17,6 +17,15 @@ function esc(s: string | undefined | null): string {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+export function invoiceLineDiscountHtml(rawPercent: unknown, rawAmount: unknown): string {
+    const percent = Number(rawPercent);
+    const amount = Number(rawAmount);
+    return [
+        Number.isFinite(percent) && percent > 0 ? percent + '%' : '',
+        Number.isFinite(amount) && amount > 0 ? '₹' + fmt(amount) : '',
+    ].filter(Boolean).join('<br>');
+}
+
 export function buildB2BInvoiceHtml(o: Record<string, any>, branding: Partial<InvoiceTemplateBranding> | null | undefined): string {
     const sellerName = branding?.businessName || 'Your Business Name';
     const netAmount = Number(o.netAmount ?? o.grandTotal ?? 0);
@@ -49,8 +58,8 @@ export function buildB2BInvoiceHtml(o: Record<string, any>, branding: Partial<In
             <td style="text-align:center;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${esc(r.boxQty)}</td>
             <td style="text-align:center;font-weight:600;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${esc(r.quantity)}</td>
             <td style="text-align:center;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${esc(r.rate)}</td>
-            <td style="text-align:center;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${Number(r.discountPct) > 0 ? `${r.discountPct}%` : ''}</td>
-            <td style="text-align:center;font-weight:600;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${r.grossAmount ? fmt(Number(r.grossAmount)) : ''}</td>
+            <td style="text-align:center;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${invoiceLineDiscountHtml(r.discountPct, r.discountLineAmt)}</td>
+            <td style="text-align:center;font-weight:600;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${r.grossAmount ? fmt(Number(r.grossAmount)) : (Number(r.discountPct) > 0 ? '0.00' : '')}</td>
         </tr>`).join('');
 
     const html = `<!DOCTYPE html>

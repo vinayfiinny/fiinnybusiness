@@ -154,7 +154,7 @@ String buildB2BInvoiceHtml(
   final cgst = _number(o['cgst'] ?? 0);
   final sgst = _number(o['sgst'] ?? 0);
   final totalTax = _number(o['totalTax'] ?? 0);
-  final discountAmount = _number(o['discountAmount'] ?? 0);
+  final discountAmount = _number(o['totalProductDiscount'] ?? o['discountAmount'] ?? 0);
   final roundOff = _number(o['roundOff'] ?? 0);
   final items = [
     for (final r
@@ -174,9 +174,10 @@ String buildB2BInvoiceHtml(
   final halfPct = firstGstPct / 2;
   String amount(double value) => a4 ? _fixedAmount(value) : _fmt(value);
 
+  final showLineDiscount = a4 && items.any((row) => _lineDiscount(row).isNotEmpty);
   final lineRows = [
     for (var idx = 0; idx < items.length; idx++)
-      a4 ? _a4Row(items[idx], idx) : _row(items[idx], idx)
+      a4 ? _a4Row(items[idx], idx, showDiscount: showLineDiscount) : _row(items[idx], idx)
   ].join('');
   final billLabel =
       a4 && o['modeOfPayment'] == 'Cash' ? 'CASH BILL' : 'CREDIT BILL';
@@ -257,7 +258,7 @@ String buildB2BInvoiceHtml(
     <table${a4 ? ' class="items"' : ''}>
       <thead>
         <tr>
-          <th style="width:30px">S.No</th>${a4 ? _a4ItemHeaders : '\n' '''
+          <th style="width:30px">S.No</th>${a4 ? _a4ItemHeaders(showLineDiscount) : '\n' '''
           <th style="min-width:140px">Item Descriptions</th>
           <th style="width:78px">BATCH NO.</th>
           <th style="width:78px">Exp. Date</th>
@@ -274,7 +275,7 @@ String buildB2BInvoiceHtml(
       <tbody>
         ${lineRows}
         <tr style="font-weight:700;background:#f9f9f9">
-          <td colspan="${a4 ? 9 : 11}" style="text-align:right;padding-right:8px;border:1px solid #222;font-size:0.78rem">TOTAL</td>
+          <td colspan="${a4 ? (showLineDiscount ? 10 : 9) : 11}" style="text-align:right;padding-right:8px;border:1px solid #222;font-size:0.78rem">TOTAL</td>
           <td style="text-align:center;border:1px solid #222;font-size:0.78rem">${amount(totalGross)}</td>
         </tr>
       </tbody>
@@ -484,7 +485,7 @@ String _a4Licenses(Map<String, dynamic> branding) {
       : '<div class="licenses">${licenses.join()}</div>';
 }
 
-const _a4ItemHeaders = '''
+String _a4ItemHeaders(bool showDiscount) => '''
           <th style="min-width:150px">Item Descriptions</th>
           <th style="width:90px">Company</th>
           <th style="width:80px">Batch No.</th>
@@ -492,11 +493,21 @@ const _a4ItemHeaders = '''
           <th style="width:48px">Per</th>
           <th style="width:48px">GST %</th>
           <th style="width:56px">Qty</th>
-          <th style="width:70px">Rate</th>
+          <th style="width:70px">Rate</th>${showDiscount ? '\n          <th style="width:70px">Discount</th>' : ''}
           <th style="width:88px">Gross Amount</th>''';
 
-String _a4Row(Map<String, dynamic> row, int index) {
+String _lineDiscount(Map<String, dynamic> row) {
+  final pct = _number(row['discountPct']);
+  final amount = _number(row['discountLineAmt']);
+  return [
+    if (pct.isFinite && pct > 0) '${_jsNum(pct)}%',
+    if (amount.isFinite && amount > 0) '₹${_fixedAmount(amount)}',
+  ].join('<br>');
+}
+
+String _a4Row(Map<String, dynamic> row, int index, {required bool showDiscount}) {
   final gross = _number(row['grossAmount']);
+  final discount = showDiscount ? _lineDiscount(row) : '';
   return '''
         <tr>
           <td class="value">${index + 1}</td>
@@ -507,8 +518,8 @@ String _a4Row(Map<String, dynamic> row, int index) {
           <td class="value">${_esc(row['per'] ?? 'Nos')}</td>
           <td class="value">${_esc(row['gstPct'])}</td>
           <td class="value qty">${_esc(row['quantity'])}</td>
-          <td class="value">${_esc(row['rate'])}</td>
-          <td class="value gross">${_truthy(gross) ? _fixedAmount(gross) : ''}</td>
+          <td class="value">${_esc(row['rate'])}</td>${showDiscount ? '\n          <td class="value">$discount</td>' : ''}
+          <td class="value gross">${_truthy(gross) || discount.isNotEmpty ? _fixedAmount(gross) : ''}</td>
         </tr>''';
 }
 
