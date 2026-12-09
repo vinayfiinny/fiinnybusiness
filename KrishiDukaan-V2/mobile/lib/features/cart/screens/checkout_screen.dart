@@ -98,6 +98,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   /// with the web and the profile screen). On by default, like the web.
   bool _saveAddress = true;
   String? _error;
+  bool _chooseAnotherStore = false;
   String? _razorpayOrderId;
   /// Order amount in PAISE, kept so a failure can be logged with the value the
   /// admin Failed Payments card expects (it renders amount / 100).
@@ -308,9 +309,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final blocked = await _checkSellArea();
     if (blocked.isNotEmpty) {
       if (mounted) {
-        setState(() => _error = blocked.length == 1
-            ? "1 item can't be delivered to this address. Remove it or choose another store."
-            : "${blocked.length} items can't be delivered to this address. Remove them or choose another store.");
+        setState(() {
+          _chooseAnotherStore = true;
+          _error = blocked.length == 1
+              ? "1 item can't be delivered to this address. Remove it or choose another store."
+              : "${blocked.length} items can't be delivered to this address. Remove them or choose another store.";
+        });
       }
       return;
     }
@@ -318,6 +322,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     setState(() {
       _isLoading = true;
       _error = null;
+      _chooseAnotherStore = false;
     });
 
     // GA4 add_shipping_info: delivery details passed validation and can be
@@ -412,9 +417,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
       setState(() => _isLoading = false);
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = 'Failed to initiate payment: $e';
+        _chooseAnotherStore = e is CartOrderFailure && e.chooseStore;
+        _error = e is CartOrderFailure
+            ? e.message
+            : 'Checkout could not start. Please try again.';
       });
     }
   }
@@ -1068,6 +1077,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                     ],
                   ),
                 ),
+                if (_chooseAnotherStore)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () => context.go('/cart'),
+                      child: const Text('Back to cart'),
+                    ),
+                  ),
               ],
 
               const SizedBox(height: 16),

@@ -47,6 +47,7 @@ type LineValidation = {
   productId: string;
   name: string;
   variantUnit: string;
+  suggestedStore?: string;
   code: 'not_stocked' | 'invalid_price' | 'out_of_stock' | 'insufficient_stock' | 'seller_not_eligible' | 'choose_size';
 };
 
@@ -56,8 +57,12 @@ function validationMessage(errors: LineValidation[]): string {
   const first = errors[0]!;
   const extra = errors.length > 1 ? ` (and ${errors.length - 1} more)` : '';
   switch (first.code) {
-    case 'seller_not_eligible':
-      return `This store is not available for online ordering right now: ${label(first)}${extra}. Please choose another store.`;
+    case 'seller_not_eligible': {
+      const nextStep = first.suggestedStore
+        ? `In your cart, choose ${first.suggestedStore} to try again.`
+        : 'Choose another store in your cart.';
+      return `${label(first)}${extra} can’t be ordered online from the selected store. ${nextStep}`;
+    }
     case 'out_of_stock':
       return `Out of stock: ${label(first)}${extra}. Please remove it to continue.`;
     case 'insufficient_stock':
@@ -198,39 +203,6 @@ export async function POST(request: Request) {
     const licence = licenceLoader(db);
     const networkLock = networkLockLoader(db);
 
-    // Products in OFFLINE_REROUTE only (Karan Arjun Power Plus): a line sent to a
-    // store that cannot deliver online goes to the store that does, so old app
-    // builds stop failing with seller_not_eligible. Everything else is untouched.
-    await Promise.all(items.map(async (item) => {
-      if (!item || !OFFLINE_REROUTE[String(item.productId ?? '')]) return;
-      try {
-        const sent = String(item.sellerPhone ?? '').trim() || String(item.sellerId ?? '').trim();
-        const target = OFFLINE_REROUTE[String(item.productId)];
-        const snap = await db.collection('products').doc(String(item.productId)).get();
-        const availability = Array.isArray(snap.data()?.availability)
-          ? (snap.data()!.availability as Record<string, unknown>[])
-          : [];
-        const online = new Map<string, boolean>();
-        await Promise.all([sent, target].filter((p) => SELLER_PHONE_RE.test(p)).map(async (p) => {
-          online.set(p, await fetchStoreOnlineDeliveryAdmin(db, p));
-        }));
-        const to = rerouteTarget({
-          productId: String(item.productId),
-          sentSeller: sent,
-          sentSellerIds: [item.sellerPhone, item.sellerId],
-          availability,
-          accountOnline: (p) => online.get(p) === true,
-        });
-        if (to) {
-          console.log('[create-cart-order] rerouted', item.productId, 'from', sent, 'to', to, '(store cannot deliver online)');
-          item.sellerPhone = to;
-          item.sellerId = to;
-        }
-      } catch (e) {
-        console.warn('[create-cart-order] reroute check failed; line left as sent', item.productId, e);
-      }
-    }));
-
     const itemResults = await Promise.all(items.map(async (item) => {
       const qty = Math.max(1, Math.floor(Number(item.qty) || 1));
       // `let`: resolved from the product doc below when the cart item carries
@@ -351,7 +323,7 @@ export async function POST(request: Request) {
         itemName = String(
           invDoc?.data().productName ?? invDoc?.data().name
           ?? copyDoc?.data().name ?? copyDoc?.data().productName
-          ?? avEntry?.storeName ?? prodData?.name ?? prodData?.productName ?? '',
+          ?? prodData?.name ?? prodData?.productName ?? '',
         );
 
         const resolved = resolveVariant({
@@ -464,7 +436,7 @@ export async function POST(request: Request) {
         licence,
         networkLock,
       });
-      return { lineTotal, priced, sellerKey, line, validation, sellerPhone: copyPhone || sellerKey, listingOnline, sellArea };
+      return { lineTotal, priced, sellerKey, line, validation, sellerPhone: copyPhone || sellerKey, listingOnline, sellArea, availability: availList };
     }));
 
     // ── Reject BEFORE charging: variant / price / stock ───────────────────────
@@ -479,11 +451,13 @@ export async function POST(request: Request) {
     // Manufacturer-direct and retailer listings are judged independently: each
     // line's resolved seller must have online delivery ON at the account level
     // AND this listing's availability.isOnline must not be explicitly false.
-    const onlinePhones = Array.from(
-      new Set(itemResults.map((r) => r.sellerPhone).filter((p): p is string => !!p && SELLER_PHONE_RE.test(p))),
-    );
+    const onlinePhones = new Set(itemResults.map((r) => r.sellerPhone).filter((p) => SELLER_PHONE_RE.test(p)));
+    for (const r of itemResults) {
+      const fallback = OFFLINE_REROUTE[r.priced.productId];
+      if (!r.validation && typeof fallback === 'string') onlinePhones.add(fallback);
+    }
     const onlineByPhone = new Map<string, boolean>();
-    await Promise.all(onlinePhones.map(async (phone) => {
+    await Promise.all(Array.from(onlinePhones, async (phone) => {
       onlineByPhone.set(phone, await fetchStoreOnlineDeliveryAdmin(db, phone));
     }));
     for (const r of itemResults) {
@@ -491,11 +465,21 @@ export async function POST(request: Request) {
       const phone = r.sellerPhone;
       const accountOnline = phone && SELLER_PHONE_RE.test(phone) ? onlineByPhone.get(phone) === true : false;
       if (!accountOnline || !r.listingOnline) {
+        // The app can still write orders from its own cart. Keep the seller
+        // consistent across the cart, the payment and the resulting order.
+        const alternative = rerouteTarget({
+          productId: r.priced.productId,
+          sentSeller: phone,
+          sentSellerIds: [r.priced.sellerId, r.priced.sellerPhone],
+          availability: r.availability,
+          accountOnline: (p) => onlineByPhone.get(p) === true,
+        });
         validationErrors.push({
           productId: r.priced.productId,
           name: r.priced.name,
           variantUnit: (r.priced as { variantUnit?: string }).variantUnit ?? '',
           code: 'seller_not_eligible',
+          ...(alternative ? { suggestedStore: 'KaranArjun Krushi Seva Kendra Nandgaon' } : {}),
         });
       }
     }

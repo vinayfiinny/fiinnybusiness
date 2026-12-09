@@ -39,6 +39,16 @@ class PaymentReconciliation {
   });
 }
 
+class CartOrderFailure implements Exception {
+  const CartOrderFailure(this.message, {this.chooseStore = false});
+
+  final String message;
+  final bool chooseStore;
+
+  @override
+  String toString() => message;
+}
+
 class PaymentService {
   /// Creates a Razorpay order via the existing Next.js API.
   ///
@@ -170,12 +180,25 @@ class PaymentService {
     }
 
     if (response.statusCode != 200) {
-      // A bare 5xx body ("Internal Server Error") tells the shopper nothing.
-      final serverDown = response.statusCode >= 500 &&
-          !response.body.trimLeft().startsWith('{');
-      throw Exception(serverDown
-          ? 'Failed to create order: the server is busy, please tap Pay Now again.'
-          : 'Failed to create order: ${response.body}');
+      if (response.statusCode == 422) {
+        Object? payload;
+        try {
+          payload = jsonDecode(response.body);
+        } on FormatException {
+          // A gateway can return a non-JSON body.
+        }
+        if (payload is Map<String, dynamic> && payload['error'] is String) {
+          final lines = payload['items'];
+          final chooseStore = lines is List &&
+              lines.any((line) =>
+                  line is Map && line['code'] == 'seller_not_eligible');
+          throw CartOrderFailure(payload['error'] as String,
+              chooseStore: chooseStore);
+        }
+      }
+      throw CartOrderFailure(response.statusCode >= 500
+          ? 'The payment server is busy. Please tap Pay Now again.'
+          : 'Checkout could not start. Please review your cart and try again.');
     }
 
     return jsonDecode(response.body) as Map<String, dynamic>;

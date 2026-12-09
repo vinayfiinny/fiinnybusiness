@@ -1,15 +1,7 @@
 /**
- * Checkout reroute for products listed by stores that cannot deliver online.
- *
- * App builds before PR #178 built every `availability[]` store as orderable and
- * picked the nearest one for "Buy now". For Karan Arjun Power Plus only a few of
- * ~60 stores deliver online, so most app checkouts failed with
- * `seller_not_eligible`. Users can't all be made to update, so for the products
- * listed here ONLY, a line sent to a store that cannot deliver online is moved
- * to the named store that does. Every other product, and any line whose store
- * can deliver, is left exactly as sent.
- *
- * Pure: create-cart-order does the reads and passes the facts in.
+ * Find the designated alternative store when an older cart contains an
+ * in-store-only seller. Checkout asks the shopper to change stores in the cart
+ * before paying so clients that write orders still use the correct seller.
  */
 import { makeSellerMatcher } from './cart-pricing';
 
@@ -39,7 +31,7 @@ export type RerouteFacts = {
   accountOnline: (phone: string) => boolean;
 };
 
-/** The store to send this line to instead, or null to leave it as sent. */
+/** An online store the shopper can select instead. */
 export function rerouteTarget(f: RerouteFacts): string | null {
   const target = OFFLINE_REROUTE[f.productId];
   if (!target) return null;
