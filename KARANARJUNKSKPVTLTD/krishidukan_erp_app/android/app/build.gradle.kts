@@ -41,14 +41,14 @@ android {
     productFlavors {
         create("karanarjun") {
             dimension = "brand"
-            versionCode = maxOf(5, flutter.versionCode)
-            versionName = "2.1.2"
+            versionCode = maxOf(6, flutter.versionCode)
+            versionName = "2.1.3"
         }
         create("agrimass") {
             dimension = "brand"
             applicationId = "com.Agrimass.erp"
-            versionCode = maxOf(4, flutter.versionCode)
-            versionName = "2.0.1"
+            versionCode = maxOf(5, flutter.versionCode)
+            versionName = "2.0.2"
         }
     }
 
