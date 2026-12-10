@@ -46,7 +46,7 @@ if (keystorePropertiesFile != null) {
 }
 
 android {
-    namespace = "com.fiinny.app"
+    namespace = "com.KaranArjunTechnologies.lifemap"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
 
