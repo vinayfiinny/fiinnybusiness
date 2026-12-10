@@ -61,7 +61,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.fiinny.app"
+        applicationId = "com.KaranArjunTechnologies.lifemap"
         minSdk = 24
         targetSdk = 35
         versionCode = flutter.versionCode
