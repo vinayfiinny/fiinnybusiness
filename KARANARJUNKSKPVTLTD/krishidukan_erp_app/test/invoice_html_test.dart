@@ -68,6 +68,7 @@ void main() {
     expect(html, contains('Output CGST@0%</span><span>0.00'));
     expect(html, contains('Customer Signature'));
     expect(html, isNot(contains('>Mid Off</th>')));
+    expect(html, isNot(contains('>Disc %</th>')));
     expect(html, isNot(contains('<input')));
     expect(html, isNot(contains('<select')));
     expect(RegExp(r'<tr>\s*<td class="value">').allMatches(html), hasLength(1));
@@ -75,7 +76,7 @@ void main() {
     expect(buildPortalInvoiceHtml(bills[1], branding),
         File('$dir/1.html').readAsStringSync());
   });
-  test('a discounted A4 invoice prints the saved percent and rupee amount', () {
+  test('A4 prints only the discount percent per line and preserves the total', () {
     final html = buildPortalInvoiceHtml({
       'invoiceType': 'B2B_GST',
       'lineItems': [
@@ -97,9 +98,11 @@ void main() {
       'netAmount': 207,
     }, null);
 
-    expect(html, contains('>Discount</th>'));
-    expect(html, contains('12.5%<br>₹29.50'));
-    expect(html, contains('100%<br>₹50.00'));
+    expect(html, contains('>Disc %</th>'));
+    expect(html, contains('>12.5%</td>'));
+    expect(html, contains('>100%</td>'));
+    expect(html, isNot(contains('₹29.50')));
+    expect(html, isNot(contains('₹50.00')));
     expect(html, contains('class="value gross">0.00'));
     expect(html, contains('<span>Discount (-)</span><span>79.50</span>'));
     expect(html, contains('colspan="10"'));

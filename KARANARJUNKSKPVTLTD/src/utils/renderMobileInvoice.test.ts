@@ -43,7 +43,12 @@ describe('mobile published B2B invoices', () => {
         const agrimass = context.ErpInvoice.renderMobileInvoice(order, businesses[1][0], second);
         expect(agrimass).toContain('tenant2.png');
         expect(agrimass.indexOf('Trade Discount %')).toBeLessThan(agrimass.indexOf('>Product<'));
-        expect(agrimass).toContain('>12%<br>₹168.35<');
+        expect(agrimass).toContain('>12%</td>');
+        expect(agrimass).not.toContain('₹168.35');
+
+        const classic = renderInvoiceHtml(order, null);
+        expect(classic).toContain('>12%</td>');
+        expect(classic).not.toContain('₹168.35');
         expect(agrimass).not.toContain('A-10');
     });
 
@@ -56,14 +61,15 @@ describe('mobile published B2B invoices', () => {
         const design = getDefaultInvoiceDesign('b2b_a4');
         design.version = 1;
         const visible = context.ErpInvoice.renderMobileInvoice(fullDiscount, null, design);
-        expect(visible).toContain('>100%<br>₹1,234.56<');
+        expect(visible).toContain('>100%</td>');
+        expect(visible).not.toContain('₹1,234.56');
         expect(visible).toContain('>0.00<');
 
         design.columns = design.columns.map(column =>
             column.fieldKey === 'discountPct' ? { ...column, show: false } : column,
         );
         const hidden = context.ErpInvoice.renderMobileInvoice(fullDiscount, null, design);
-        expect(hidden).not.toContain('100%<br>');
+        expect(hidden).not.toContain('>100%</td>');
         expect(hidden).not.toContain('₹1,234.56');
     });
 

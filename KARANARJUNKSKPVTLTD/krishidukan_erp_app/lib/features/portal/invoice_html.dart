@@ -174,7 +174,8 @@ String buildB2BInvoiceHtml(
   final halfPct = firstGstPct / 2;
   String amount(double value) => a4 ? _fixedAmount(value) : _fmt(value);
 
-  final showLineDiscount = a4 && items.any((row) => _lineDiscount(row).isNotEmpty);
+  final showLineDiscount =
+      a4 && items.any((row) => _discountPercent(row['discountPct']).isNotEmpty);
   final lineRows = [
     for (var idx = 0; idx < items.length; idx++)
       a4 ? _a4Row(items[idx], idx, showDiscount: showLineDiscount) : _row(items[idx], idx)
@@ -493,21 +494,17 @@ String _a4ItemHeaders(bool showDiscount) => '''
           <th style="width:48px">Per</th>
           <th style="width:48px">GST %</th>
           <th style="width:56px">Qty</th>
-          <th style="width:70px">Rate</th>${showDiscount ? '\n          <th style="width:70px">Discount</th>' : ''}
+          <th style="width:70px">Rate</th>${showDiscount ? '\n          <th style="width:62px">Disc %</th>' : ''}
           <th style="width:88px">Gross Amount</th>''';
 
-String _lineDiscount(Map<String, dynamic> row) {
-  final pct = _number(row['discountPct']);
-  final amount = _number(row['discountLineAmt']);
-  return [
-    if (pct.isFinite && pct > 0) '${_jsNum(pct)}%',
-    if (amount.isFinite && amount > 0) '₹${_fixedAmount(amount)}',
-  ].join('<br>');
+String _discountPercent(Object? raw) {
+  final pct = _number(raw);
+  return pct.isFinite && pct > 0 ? '${_jsNum(pct)}%' : '';
 }
 
 String _a4Row(Map<String, dynamic> row, int index, {required bool showDiscount}) {
   final gross = _number(row['grossAmount']);
-  final discount = showDiscount ? _lineDiscount(row) : '';
+  final discount = showDiscount ? _discountPercent(row['discountPct']) : '';
   return '''
         <tr>
           <td class="value">${index + 1}</td>
