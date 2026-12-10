@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app/theme.dart';
 import '../../widgets/app_drawer.dart' show confirmSignOut;
 import '../../widgets/offline_banner.dart';
+import '../../widgets/page_search.dart';
 import '../../widgets/ui.dart';
 import '../auth/auth_repository.dart';
 import '../billing/invoice_pdf.dart' show InvoiceBranding;
@@ -92,19 +93,31 @@ class RetailerShell extends ConsumerWidget {
       },
       child: Scaffold(
         drawer: const _PortalDrawer(),
-        body: Column(
-          children: [
-            const OfflineBanner(),
-            Expanded(
-              child: IndexedStack(
-                index: tabs.indexOf(tab),
-                children: [
-                  for (final t in tabs)
-                    KeyedSubtree(key: ValueKey(t), child: _screen(t))
-                ],
+        body: PageSearchScope(
+          pages: [
+            for (final target in tabs)
+              PageSearchItem(
+                title: _meta(target).$3,
+                icon: _meta(target).$1,
+                keywords: _searchKeywords[target]!,
+                onOpen: () =>
+                    ref.read(portalTabProvider.notifier).state = target,
               ),
-            ),
           ],
+          child: Column(
+            children: [
+              const OfflineBanner(),
+              Expanded(
+                child: IndexedStack(
+                  index: tabs.indexOf(tab),
+                  children: [
+                    for (final t in tabs)
+                      KeyedSubtree(key: ValueKey(t), child: _screen(t))
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
         bottomNavigationBar: DecoratedBox(
           decoration: BoxDecoration(
@@ -135,6 +148,14 @@ class RetailerShell extends ConsumerWidget {
         PortalTab.account => const PortalAccountScreen(),
       };
 }
+
+const _searchKeywords = <PortalTab, List<String>>{
+  PortalTab.home: ['overview', 'balance'],
+  PortalTab.bills: ['invoices', 'receipts'],
+  PortalTab.payments: ['payment history', 'transactions'],
+  PortalTab.products: ['products bought', 'purchases', 'items'],
+  PortalTab.account: ['profile', 'supplier', 'account statement'],
+};
 
 (IconData, IconData, String) _meta(PortalTab t) => switch (t) {
       PortalTab.home => (Icons.home_outlined, Icons.home_rounded, 'Home'),

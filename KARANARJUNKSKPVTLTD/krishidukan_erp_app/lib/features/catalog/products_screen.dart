@@ -5,6 +5,7 @@ import '../../app/theme.dart';
 import '../../core/format.dart';
 import '../../widgets/form_bits.dart';
 import '../../widgets/kpi_card.dart';
+import '../../widgets/page_search.dart';
 import '../auth/auth_repository.dart';
 import 'barcode_scanner_screen.dart';
 import 'catalog_repository.dart';
@@ -75,9 +76,16 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Text('PRODUCTS & STOCK', style: kMicro),
-                const Spacer(),
-                Text('${list.length} SHOWN', style: kMicro),
+                Expanded(
+                  flex: 2,
+                  child: Text('PRODUCTS & STOCK', style: kMicro,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                Expanded(
+                  child: Text('${list.length} SHOWN', style: kMicro,
+                      textAlign: TextAlign.end, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                const PageSearchButton(),
               ]),
               const SizedBox(height: 10),
               Row(children: [

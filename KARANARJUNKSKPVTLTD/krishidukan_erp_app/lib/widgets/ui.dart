@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/brand.dart';
 import '../app/theme.dart';
+import 'page_search.dart';
 
 /// White rounded card with a hairline border and a very soft shadow.
 class AppCard extends StatelessWidget {
@@ -548,6 +549,11 @@ class PageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final trailing = [
+      ...actions,
+      if (PageSearchScope.pagesOf(context).isNotEmpty)
+        PageSearchButton(color: AppColors.ink),
+    ];
     return Container(
       color: AppColors.surface,
       padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
@@ -570,6 +576,9 @@ class PageHeader extends StatelessWidget {
                 children: [
                   Text(
                     title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
@@ -584,15 +593,10 @@ class PageHeader extends StatelessWidget {
                 ],
               ),
             ),
-            SizedBox(
-              width: 52,
-              child: actions.isEmpty
-                  ? null
-                  : Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: actions,
-                    ),
-            ),
+            if (trailing.isEmpty)
+              const SizedBox(width: 52)
+            else
+              Row(mainAxisSize: MainAxisSize.min, children: trailing),
             const SizedBox(width: 4),
           ],
         ),

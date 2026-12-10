@@ -13,6 +13,7 @@ import '../../widgets/channel_pie_chart.dart';
 import '../../widgets/due_tile.dart';
 import '../../widgets/range_selector.dart';
 import '../../widgets/revenue_chart.dart';
+import '../../widgets/page_search.dart';
 import '../../widgets/ui.dart';
 import '../analytics/analytics_repository.dart';
 import '../analytics/business_type.dart';
@@ -138,6 +139,7 @@ class _Header extends ConsumerWidget {
                     onPressed: onRefresh,
                     icon: Icon(Icons.refresh_rounded, color: fg),
                   ),
+                  PageSearchButton(color: fg),
                   const SizedBox(width: 4),
                 ],
               ),

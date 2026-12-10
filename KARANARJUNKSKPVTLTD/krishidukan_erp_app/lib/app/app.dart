@@ -70,7 +70,7 @@ class _Root extends ConsumerWidget {
                         'and invited retailers. Manufacturer accounts use their portal in the web ERP.',
                   );
                 }
-                return const HomeShell();
+                return const StaffPageSearchScope(child: HomeShell());
               },
             );
       },

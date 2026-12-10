@@ -8,6 +8,7 @@ import '../../core/format.dart';
 import '../../core/parse.dart';
 import '../../core/tenant_path.dart';
 import '../../widgets/kpi_card.dart';
+import '../../widgets/page_search.dart';
 import '../analytics/models.dart';
 import '../auth/auth_repository.dart';
 import 'b2b_invoice_screen.dart';
@@ -71,10 +72,21 @@ class SellScreen extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(14, 8, 14, 110),
           children: [
-            Text('SELL', style: kMicro),
-            const SizedBox(height: 4),
-            Text(user?.businessName ?? '',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.ink)),
+            Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('SELL', style: kMicro),
+                    const SizedBox(height: 4),
+                    Text(user?.businessName ?? '',
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.ink)),
+                  ],
+                ),
+              ),
+              const PageSearchButton(),
+            ]),
             const SizedBox(height: 14),
             Row(children: [
               Expanded(

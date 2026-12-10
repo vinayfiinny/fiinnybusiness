@@ -2,20 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/navigation.dart';
+import '../app/native_shortcuts.dart';
 import '../app/tab_screens.dart';
 import '../app/theme.dart';
 import '../core/access.dart';
 import '../core/erp_links.dart';
 import '../features/auth/auth_repository.dart';
-import '../features/billing/b2b_invoice_screen.dart';
-import '../features/billing/pos_screen.dart';
-import '../features/business/expenses_screen.dart';
-import '../features/business/online_orders_screen.dart';
-import '../features/business/stock_movements_screen.dart';
-import '../features/business/suppliers_screen.dart';
-import '../features/khata/khata_screen.dart';
 import '../features/portal_access/portal_access_repository.dart';
-import '../features/portal_access/portal_access_screen.dart';
 import '../features/settings/theme_provider.dart';
 import 'all_features_sheet.dart';
 import 'ui.dart';
@@ -31,6 +24,8 @@ class AppDrawer extends ConsumerWidget {
     final access = ref.watch(accessProvider);
     final canInviteRetailers = ref.watch(canInviteRetailersProvider) == true;
     final stack = access == null ? const <AppTab>[] : stackTabsFor(access);
+    final billing = access == null ? const <NativeShortcut>[] : billingShortcuts(access);
+    final ledgers = access == null ? const <NativeShortcut>[] : ledgerShortcuts(access);
 
     void go(AppTab t) {
       Navigator.of(context).pop();
@@ -102,14 +97,10 @@ class AppDrawer extends ConsumerWidget {
               child: ListView(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 children: [
-                  if (access != null && (access.pos || access.b2b)) ...[
+                  if (billing.isNotEmpty) ...[
                     const _DrawerLabel('Quick actions'),
-                    if (access.pos)
-                      _DrawerItem(Icons.add_shopping_cart_rounded, 'New POS bill',
-                          onTap: () => push(const PosScreen())),
-                    if (access.b2b)
-                      _DrawerItem(Icons.note_add_outlined, 'New B2B invoice',
-                          onTap: () => push(const B2bInvoiceScreen())),
+                    for (final link in billing)
+                      _DrawerItem(link.icon, link.title, onTap: () => push(link.screen)),
                     const _DrawerLabel('Screens'),
                   ],
                   // Role + plan decide what's listed; the same lists drive the
@@ -121,33 +112,18 @@ class AppDrawer extends ConsumerWidget {
                       selected: stack.contains(t) && tab == t,
                       onTap: () => stack.contains(t) ? go(t) : push(TabPage(t)),
                     ),
-                  if (access != null &&
-                      (access.khata ||
-                          access.suppliers ||
-                          access.stockMovements ||
-                          access.expenses ||
-                          access.onlineOrders)) ...[
+                  if (ledgers.isNotEmpty) ...[
                     const _DrawerLabel('Ledgers & records'),
-                    if (access.khata)
-                      _DrawerItem(Icons.menu_book_outlined, 'Khata (Udhari)',
-                          onTap: () => push(const KhataScreen())),
-                    if (access.suppliers)
-                      _DrawerItem(Icons.local_shipping_outlined, 'Supplier ledger',
-                          onTap: () => push(const SuppliersScreen())),
-                    if (access.stockMovements)
-                      _DrawerItem(Icons.swap_vert_rounded, 'Stock movement',
-                          onTap: () => push(const StockMovementsScreen())),
-                    if (access.expenses)
-                      _DrawerItem(Icons.receipt_outlined, 'Expenses',
-                          onTap: () => push(const ExpensesScreen())),
-                    if (access.onlineOrders)
-                      _DrawerItem(Icons.shopping_bag_outlined, 'Online orders',
-                          onTap: () => push(const OnlineOrdersScreen())),
+                    for (final link in ledgers)
+                      _DrawerItem(link.icon, link.title, onTap: () => push(link.screen)),
                   ],
                   if (canInviteRetailers) ...[
                     const _DrawerLabel('Access'),
-                    _DrawerItem(Icons.storefront_outlined, 'Retailer portal access',
-                        onTap: () => push(const PortalAccessScreen())),
+                    _DrawerItem(
+                      retailerAccessShortcut.icon,
+                      retailerAccessShortcut.title,
+                      onTap: () => push(retailerAccessShortcut.screen),
+                    ),
                   ],
                   const _DrawerLabel('Web ERP'),
                   _DrawerItem(Icons.grid_view_rounded, 'All features',

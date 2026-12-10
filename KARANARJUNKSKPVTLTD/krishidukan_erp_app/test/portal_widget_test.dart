@@ -160,6 +160,35 @@ void main() {
     expect(find.text('₹300.00'), findsOneWidget);
   });
 
+  testWidgets('retailer page search respects enabled tabs and opens a result',
+      (tester) async {
+    tester.view.physicalSize = const Size(640, 1136);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_app(features: {
+      'retailer': {'worklist.retailerProfile.productSalesOverview.view': false}
+    }));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Search pages').hitTestable());
+    await tester.pumpAndSettle();
+    final field = find.byWidgetPredicate((widget) =>
+        widget is TextField && widget.decoration?.hintText == 'Search pages');
+
+    await tester.enterText(field, 'purchases');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching pages'), findsOneWidget);
+
+    await tester.enterText(field, 'invoice');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Bills'));
+    await tester.pumpAndSettle();
+
+    expect(field, findsNothing);
+    expect(find.text('INV-1').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('menu button opens the portal drawer from every tab', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 2.6;

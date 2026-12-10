@@ -5,6 +5,7 @@ import '../../app/theme.dart';
 import '../../core/format.dart';
 import '../../core/parse.dart';
 import '../../widgets/form_bits.dart';
+import '../../widgets/page_search.dart';
 import '../auth/auth_repository.dart';
 import 'customer.dart';
 import 'customer_detail_screen.dart';
@@ -78,9 +79,16 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Text('CUSTOMERS', style: kMicro),
-                const Spacer(),
-                Text('${list.length} SHOWN · DUE ${fmtInrCompact(dueTotal)}', style: kMicro),
+                Expanded(
+                  flex: 2,
+                  child: Text('CUSTOMERS', style: kMicro,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                Expanded(
+                  child: Text('${list.length} SHOWN · DUE ${fmtInrCompact(dueTotal)}', style: kMicro,
+                      textAlign: TextAlign.end, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                const PageSearchButton(),
               ]),
               const SizedBox(height: 10),
               TextField(

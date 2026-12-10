@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../app/theme.dart';
 import '../../core/format.dart';
 import '../../widgets/form_bits.dart' show fmtInr2;
+import '../../widgets/page_search.dart';
 import '../../widgets/ui.dart';
 import '../auth/auth_repository.dart';
 import 'portal_models.dart';
@@ -192,6 +193,7 @@ class _Header extends ConsumerWidget {
                       ],
                     ),
                   ),
+                  PageSearchButton(color: fg),
                   const SizedBox(width: 12),
                 ],
               ),
