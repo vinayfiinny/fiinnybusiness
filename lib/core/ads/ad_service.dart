@@ -40,7 +40,9 @@ class AdService {
   static AdRequest buildAdRequest() => AdConfig.adRequest();
 
   InterstitialAd? _inter;
+  bool _loadingInterstitial = false;
   RewardedAd? _rewarded;
+  bool _loadingRewarded = false;
 
   DateTime _lastInterShown = DateTime.fromMillisecondsSinceEpoch(0);
   int _actionsSinceInter = 0;
@@ -132,8 +134,9 @@ class AdService {
         try {
           final canRequest = await consentManager.canRequestAds();
           final status = await consentManager.getConsentStatus();
-          
-          debugPrint('[AdService] UMP Status: $status, canRequestAds: $canRequest');
+
+          debugPrint(
+              '[AdService] UMP Status: $status, canRequestAds: $canRequest');
 
           if (canRequest) {
             final initStatus = await MobileAds.instance.initialize();
@@ -142,30 +145,33 @@ class AdService {
                 final state = entry.value.state.toString().split('.').last;
                 return '${entry.key}:$state(${entry.value.description})';
               }).join(', ');
-              debugPrint('[AdService] MobileAds initialised (adapters: $entries)');
+              debugPrint(
+                  '[AdService] MobileAds initialised (adapters: $entries)');
               return true;
             }());
-            
+
             // Optimization for Android 13+ / iOS 14+
             await MobileAds.instance.updateRequestConfiguration(
               RequestConfiguration(
                 testDeviceIds: <String>[],
                 // Ensure we don't accidentally restrict ads if consent was granted
-                maxAdContentRating: MaxAdContentRating.pg, 
+                maxAdContentRating: MaxAdContentRating.pg,
               ),
             );
-            
+
             _adsEnabled = true;
             _ready = true;
             preloadInterstitial();
             preloadRewarded();
           } else {
-            debugPrint('[AdService] UMP Consent state does not allow ad requests yet.');
+            debugPrint(
+                '[AdService] UMP Consent state does not allow ad requests yet.');
             _adsEnabled = false;
             _ready = false;
           }
         } catch (err, stackTrace) {
-          debugPrint('[AdService] initializeMobileAds error: $err\n$stackTrace');
+          debugPrint(
+              '[AdService] initializeMobileAds error: $err\n$stackTrace');
           _adsEnabled = false;
           _ready = false;
         } finally {
@@ -177,22 +183,25 @@ class AdService {
         params,
         () async {
           final status = await consentManager.getConsentStatus();
-          if (status == ConsentStatus.required || await consentManager.isConsentFormAvailable()) {
+          if (status == ConsentStatus.required ||
+              await consentManager.isConsentFormAvailable()) {
             ConsentForm.loadAndShowConsentFormIfRequired(
               (FormError? formError) async {
                 if (formError != null) {
-                  debugPrint('[AdService] UMP Consent Form error: ${formError.message}');
+                  debugPrint(
+                      '[AdService] UMP Consent Form error: ${formError.message}');
                 }
                 await initializeMobileAds();
               },
             );
           } else {
-             // Already has consent or not required (e.g. outside EEA/UK)
-             await initializeMobileAds();
+            // Already has consent or not required (e.g. outside EEA/UK)
+            await initializeMobileAds();
           }
         },
         (FormError formError) async {
-          debugPrint('[AdService] UMP Consent update failed: ${formError.message}');
+          debugPrint(
+              '[AdService] UMP Consent update failed: ${formError.message}');
           // Attempt to initialize using cached consent if available
           await initializeMobileAds();
         },
@@ -221,64 +230,82 @@ class AdService {
   }
 
   // ---------- Preload ----------
-  void preloadInterstitial() {
-    if (!_adsEnabled || _inter != null) {
+  Future<void> preloadInterstitial() async {
+    if (!_adsEnabled || _loadingInterstitial || _inter != null) {
       return;
     }
     final unitId = AdIds.interstitial;
     if (unitId.isEmpty) return;
-    InterstitialAd.load(
-      adUnitId: unitId,
-      request: AdService.buildAdRequest(),
-      adLoadCallback: InterstitialAdLoadCallback(
-        onAdLoaded: (ad) {
-          ad.fullScreenContentCallback = FullScreenContentCallback(
-            onAdDismissedFullScreenContent: (ad) {
-              ad.dispose();
-              _inter = null;
-              preloadInterstitial();
-            },
-            onAdFailedToShowFullScreenContent: (ad, err) {
-              ad.dispose();
-              _inter = null;
-              preloadInterstitial();
-            },
-          );
-          _inter = ad;
-        },
-        onAdFailedToLoad: (_) => _inter = null,
-      ),
-    );
+    _loadingInterstitial = true;
+    try {
+      await InterstitialAd.load(
+        adUnitId: unitId,
+        request: AdService.buildAdRequest(),
+        adLoadCallback: InterstitialAdLoadCallback(
+          onAdLoaded: (ad) {
+            _loadingInterstitial = false;
+            ad.fullScreenContentCallback = FullScreenContentCallback(
+              onAdDismissedFullScreenContent: (ad) {
+                ad.dispose();
+                _loadingInterstitial = false;
+                _inter = null;
+                preloadInterstitial();
+              },
+              onAdFailedToShowFullScreenContent: (ad, err) {
+                ad.dispose();
+                _loadingInterstitial = false;
+                _inter = null;
+                preloadInterstitial();
+              },
+            );
+            _inter = ad;
+          },
+          onAdFailedToLoad: (_) => _loadingInterstitial = false,
+        ),
+      );
+    } catch (error) {
+      _loadingInterstitial = false;
+      debugPrint('[AdService] Interstitial load failed: $error');
+    }
   }
 
-  void preloadRewarded() {
-    if (!_adsEnabled || _rewarded != null) {
+  Future<void> preloadRewarded() async {
+    if (!_adsEnabled || _loadingRewarded || _rewarded != null) {
       return;
     }
     final unitId = AdIds.rewarded;
     if (unitId.isEmpty) return;
-    RewardedAd.load(
-      adUnitId: unitId,
-      request: AdService.buildAdRequest(),
-      rewardedAdLoadCallback: RewardedAdLoadCallback(
-        onAdLoaded: (ad) {
-          ad.fullScreenContentCallback = FullScreenContentCallback(
-            onAdDismissedFullScreenContent: (ad) {
-              ad.dispose();
-              _rewarded = null;
-              preloadRewarded();
-            },
-            onAdFailedToShowFullScreenContent: (ad, err) {
-              ad.dispose();
-              _rewarded = null;
-              preloadRewarded();
-            },
-          );
-          _rewarded = ad;
-        },
-        onAdFailedToLoad: (_) => _rewarded = null,
-      ),
-    );
+    _loadingRewarded = true;
+    try {
+      await RewardedAd.load(
+        adUnitId: unitId,
+        request: AdService.buildAdRequest(),
+        rewardedAdLoadCallback: RewardedAdLoadCallback(
+          onAdLoaded: (ad) {
+            _loadingRewarded = false;
+            ad.fullScreenContentCallback = FullScreenContentCallback(
+              onAdDismissedFullScreenContent: (ad) {
+                ad.dispose();
+                _loadingRewarded = false;
+                _rewarded = null;
+                preloadRewarded();
+              },
+              onAdFailedToShowFullScreenContent: (ad, err) {
+                ad.dispose();
+                _loadingRewarded = false;
+                _rewarded = null;
+                preloadRewarded();
+              },
+            );
+            _rewarded = ad;
+          },
+          onAdFailedToLoad: (_) => _loadingRewarded = false,
+        ),
+      );
+    } catch (error) {
+      _loadingRewarded = false;
+      debugPrint('[AdService] Rewarded load failed: $error');
+    }
   }
 
   // ---------- Interstitial logic ----------
@@ -300,17 +327,14 @@ class AdService {
       return;
     }
 
-    final ad = _inter!;
-    _inter = null;
-    await ad.show();
-    _lastInterShown = now;
-    _actionsSinceInter = 0;
+    await _showLoadedInterstitial(_inter!);
   }
 
-  /// Forces an interstitial to show if loaded, bypassing frequency caps.
-  /// Returns [true] if shown, [false] if not ready/enabled.
+  /// Used by manual sync after the free daily allowance.
   Future<bool> showInterstitialForce() async {
-    if (!_adsEnabled) {
+    if (!_adsEnabled ||
+        DateTime.now().difference(_lastInterShown) <
+            const Duration(minutes: 2)) {
       return false;
     }
     final ad = _inter;
@@ -318,18 +342,20 @@ class AdService {
       preloadInterstitial();
       return false;
     }
+    return _showLoadedInterstitial(ad);
+  }
+
+  Future<bool> _showLoadedInterstitial(InterstitialAd ad) async {
     _inter = null;
-    // We wrap show in a completer or just await it.
-    // The Google Mobile Ads SDK `show()` returns Future<void>.
-    // It doesn't tell us when it's closed easily here without the full screen content callback logic,
-    // BUT the callback handled in preloadInterstitial is what reloads the ad.
-    // For blocking flow (await until closed), the SDK's show() DOES NOT wait for close. It just shows.
-    // However, usually we want to wait for user to close it.
-    // The SDK doc says: "The Future completes when the ad is shown."
-    // So we can't await dismissal here easily without more complex logic.
-    // user said: "watch add for that ... 5 second". Interstitials are appropriate.
-    // We will return true immediately and let the ad overlay.
-    await ad.show();
+    _loadingInterstitial = true;
+    try {
+      await ad.show();
+    } catch (error) {
+      _loadingInterstitial = false;
+      await ad.dispose();
+      debugPrint('[AdService] Interstitial show failed: $error');
+      return false;
+    }
     _lastInterShown = DateTime.now();
     _actionsSinceInter = 0;
     return true;
@@ -347,11 +373,18 @@ class AdService {
       return false;
     }
     _rewarded = null;
+    _loadingRewarded = true;
     bool granted = false;
-    await ad.show(onUserEarnedReward: (ad, rewardItem) {
-      granted = true;
-      onReward(rewardItem.amount.toInt(), rewardItem.type);
-    });
+    try {
+      await ad.show(onUserEarnedReward: (ad, rewardItem) {
+        granted = true;
+        onReward(rewardItem.amount.toInt(), rewardItem.type);
+      });
+    } catch (error) {
+      _loadingRewarded = false;
+      await ad.dispose();
+      debugPrint('[AdService] Rewarded show failed: $error');
+    }
     return granted;
   }
 }

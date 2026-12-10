@@ -92,7 +92,6 @@ class _SleekAdCardState extends State<SleekAdCard> {
     _initializationRequested = true;
     AdService.initLater().whenComplete(() {
       if (!mounted) return;
-      _initializationRequested = false;
       if (AdService.isReady && AdService.I.isEnabled) {
         setState(() {
           _loaded = false;

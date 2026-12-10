@@ -34,17 +34,13 @@ class AdIds {
   static const _iosInterTest = 'ca-app-pub-3940256099942544/4411468910';
   static const _androidNativeTest =
       'ca-app-pub-3940256099942544/2247696110'; // Standard Test Native Advanced
+  static const _iosNativeTest = 'ca-app-pub-3940256099942544/3986624511';
   static const _androidRewardTest = 'ca-app-pub-3940256099942544/5224354917';
   static const _iosRewardTest = 'ca-app-pub-3940256099942544/1712485313';
 
   // ---------- Switch logic: prefer real identifiers whenever configured ----------
   static bool get _useReal {
-    // Force TEST IDs in debug mode to ensure fill
-    if (kDebugMode) return false;
-
-    // Always try to use real IDs first for "original ads"
-    if (_hasRealIdsForCurrentPlatform) return true;
-    return false;
+    return kReleaseMode && !forceTestAds && _hasRealIdsForCurrentPlatform;
   }
 
   /// Whether production AdMob identifiers are present for the current platform.
@@ -105,9 +101,7 @@ class AdIds {
       ? ''
       : (defaultTargetPlatform == TargetPlatform.android
           ? (_useReal ? _androidNativeReal : _androidNativeTest)
-          : (_useReal
-              ? _iosNativeReal
-              : '')); // No iOS Test Native ID defined/needed yet
+          : (_useReal ? _iosNativeReal : _iosNativeTest));
 
   static String get rewarded => kIsWeb
       ? ''
