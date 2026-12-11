@@ -148,7 +148,7 @@ jobs:
   ios:
     needs: version
     if: ${{ github.event_name == 'push' || inputs.platform != 'android' }}
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     env:
       VERSION_NAME: ${{ needs.version.outputs.name }}
