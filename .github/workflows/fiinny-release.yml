@@ -122,9 +122,16 @@ jobs:
           } > android/key.properties
 
       - name: Build App Bundle
+        shell: bash
         run: |
           flutter pub get
-          flutter build appbundle --release --build-name "$VERSION_NAME" --build-number "$BUILD_NUMBER"
+          # Maven Central sometimes rate-limits shared runners (HTTP 429); retry instead of failing the release.
+          for attempt in 1 2 3; do
+            flutter build appbundle --release --build-name "$VERSION_NAME" --build-number "$BUILD_NUMBER" && exit 0
+            echo "::warning::Android build attempt $attempt failed; retrying in $((attempt * 60))s"
+            sleep $((attempt * 60))
+          done
+          exit 1
 
       - name: Check signature
         shell: bash
