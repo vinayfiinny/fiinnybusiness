@@ -1,8 +1,8 @@
-import { useState, useEffect, useMemo } from 'react';
-import { getDocs, query } from 'firebase/firestore';
-import { db } from '../firebase';
+import { useState, useMemo } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { getTenantCollection } from '../utils/tenantPath';
+import { useAnalyticsCollection } from '../hooks/useAnalyticsCollection';
+import { erpDateKey } from '../utils/dateRanges';
+import { isLiveSalesOrder, salesReportDate } from '../utils/salesReport';
 import { fmtINR, round2 } from '../utils/gstCalculator';
 import { FileText, Download, Loader2, Calendar, TrendingUp, AlertCircle, CheckCircle2, BarChart3, ChevronRight } from 'lucide-react';
 
@@ -17,25 +17,20 @@ const MONTHS = ['January','February','March','April','May','June','July','August
 
 export default function GSTReportsPage() {
   const { tenantId } = useAuth();
-  const today = new Date();
-  const [selectedYear, setSelectedYear] = useState(today.getFullYear());
-  const [selectedMonth, setSelectedMonth] = useState(today.getMonth());
+  const today = new Date(erpDateKey() + 'T00:00:00Z');
+  const [selectedYear, setSelectedYear] = useState(today.getUTCFullYear());
+  const [selectedMonth, setSelectedMonth] = useState(today.getUTCMonth());
   const [activeTab, setActiveTab] = useState<'gstr1'|'gstr3b'>('gstr1');
-  const [orders, setOrders] = useState<SalesOrder[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { docs, loading, error } = useAnalyticsCollection(tenantId, 'salesOrders');
+  const years = [today.getUTCFullYear(), today.getUTCFullYear()-1, today.getUTCFullYear()-2];
+  const month = selectedYear + '-' + String(selectedMonth + 1).padStart(2, '0');
 
-  const years = [today.getFullYear(), today.getFullYear()-1, today.getFullYear()-2];
-
-  useEffect(() => {
-    if (!tenantId) return;
-    const start = new Date(selectedYear, selectedMonth, 1).toISOString().split('T')[0];
-    const end = new Date(selectedYear, selectedMonth+1, 0).toISOString().split('T')[0];
-    setLoading(true);
-    getDocs(query(getTenantCollection(db, tenantId, 'salesOrders'))).then(snap => {
-      const all = snap.docs.map(d => ({ id: d.id, ...d.data() } as SalesOrder));
-      setOrders(all.filter(o => o.invoiceDate >= start && o.invoiceDate <= end));
-    }).catch(console.error).finally(() => setLoading(false));
-  }, [tenantId, selectedYear, selectedMonth]);
+  const orders = useMemo(() => docs.flatMap(doc => {
+    const order = doc.data();
+    const date = salesReportDate(order);
+    if (!date?.startsWith(month + '-') || !isLiveSalesOrder(order)) return [];
+    return [{ ...order, id: doc.id, invoiceDate: date } as SalesOrder];
+  }), [docs, month]);
 
   const summary = useMemo(() => {
     const b2b: SalesOrder[] = [], b2c: SalesOrder[] = [];
@@ -76,7 +71,7 @@ export default function GSTReportsPage() {
           </h1>
           <p style={{ color:'var(--text-secondary)', marginTop:'0.25rem' }}>GSTR-1 & GSTR-3B monthly reports for filing</p>
         </div>
-        <button onClick={exportCSV} style={{ display:'flex', alignItems:'center', gap:'0.5rem', padding:'0.75rem 1.5rem', background:'var(--primary-light)', color:'#fff', border:'none', borderRadius:'10px', cursor:'pointer', fontWeight:600, font:'inherit' }}>
+        <button onClick={exportCSV} disabled={loading || Boolean(error)} style={{ display:'flex', alignItems:'center', gap:'0.5rem', padding:'0.75rem 1.5rem', background:'var(--primary-light)', color:'#fff', border:'none', borderRadius:'10px', cursor:'pointer', fontWeight:600, font:'inherit' }}>
           <Download size={17} /> Export CSV
         </button>
       </div>
@@ -95,7 +90,7 @@ export default function GSTReportsPage() {
         </div>
       </div>
 
-      {loading ? (
+      {error ? <p role="alert">GST invoice figures couldn’t be loaded.</p> : loading ? (
         <div style={{ textAlign:'center', padding:'4rem', color:'var(--text-secondary)' }}>
           <Loader2 className="animate-spin" style={{ margin:'0 auto 1rem' }} size={36} />
           <p>Loading invoice data...</p>

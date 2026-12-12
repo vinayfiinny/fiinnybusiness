@@ -1,9 +1,8 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { query, getDocs, orderBy, where } from 'firebase/firestore';
-import { db } from '../firebase';
+import { useAnalyticsCollection } from '../hooks/useAnalyticsCollection';
+import { erpDateKey, erpWeekStart } from '../utils/dateRanges';
 import { useAuth } from '../contexts/AuthContext';
-import { getTenantCollection } from '../utils/tenantPath';
 import {
     resolveSalesBill, PAYMENT_TYPE_LABEL,
     type SalesBillRow, type PaymentType, type RawSalesOrder,
@@ -122,17 +121,14 @@ const PAYMENT_SEL_OPTS: { key: PaymentSel; label: string }[] = [
     { key: 'partial', label: 'Partial' },
 ];
 
-function toStr(d: Date) { return d.toISOString().slice(0, 10); }
-
 function periodRange(p: Period, cf: string, ct: string): [string, string] {
-    const now = new Date();
-    const t = toStr(now);
+    const today = erpDateKey();
     switch (p) {
-        case 'today':      return [t, t];
-        case 'this_week':  { const d = new Date(now); d.setDate(d.getDate() - d.getDay()); return [toStr(d), t]; }
-        case 'this_month': return [toStr(new Date(now.getFullYear(), now.getMonth(), 1)), t];
-        case 'all_time':   return ['2000-01-01', t];
-        case 'custom':     return cf && ct ? [cf, ct] : [t, t];
+        case 'today':      return [today, today];
+        case 'this_week':  return [erpWeekStart(today), today];
+        case 'this_month': return [today.slice(0, 7) + '-01', today];
+        case 'all_time':   return ['0001-01-01', today];
+        case 'custom':     return cf && ct ? [cf, ct] : [today, today];
     }
 }
 
@@ -141,8 +137,8 @@ function periodRange(p: Period, cf: string, ct: string): [string, string] {
 const fmtInr  = (n: number) => `₹${(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fmtNum  = (n: number) => n.toLocaleString('en-IN');
 const fmtDate = (s: string) => { if (!s) return '—'; const [y, m, d] = s.split('-'); return `${d}-${m}-${y}`; };
-const firstOfMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
-const todayStr = () => new Date().toISOString().slice(0, 10);
+const firstOfMonth = () => erpDateKey().slice(0, 7) + '-01';
+const todayStr = erpDateKey;
 
 const CHANNEL_CHIP: Record<'b2b' | 'pos', { label: string; bg: string; color: string }> = {
     b2b: { label: 'B2B', bg: 'hsla(263,70%,60%,0.12)', color: '#8b5cf6' },
@@ -361,8 +357,11 @@ export default function SalesReportPage() {
     const totalTableWidth = useMemo(() => colOrder.reduce((s, k) => s + colWidths[k], 0), [colWidths, colOrder]);
 
     // ── Data ──────────────────────────────────────────────────────────────────
-    const [bills, setBills]     = useState<SalesBillRow[]>([]);
-    const [loading, setLoading] = useState(true);
+    const { docs, loading, error } = useAnalyticsCollection(tenantId, 'salesOrders');
+    const bills = useMemo(() => docs.flatMap(doc => {
+        const row = resolveSalesBill(doc.id, doc.data() as RawSalesOrder);
+        return row && row.date >= dateFrom && row.date <= dateTo ? [row] : [];
+    }).sort((a, b) => b.date.localeCompare(a.date)), [docs, dateFrom, dateTo]);
 
     useLayoutEffect(() => {
         const measure = () => setHeaderH(headerRowRef.current?.offsetHeight ?? 0);
@@ -370,32 +369,6 @@ export default function SalesReportPage() {
         window.addEventListener('resize', measure);
         return () => window.removeEventListener('resize', measure);
     }, [colWidths, freezeCount, loading]);
-
-    useEffect(() => {
-        if (!tenantId) return;
-        setLoading(true);
-
-        // Tenant-scoped sales bills within the data range. Same query shape as
-        // Stock Report — range filter on invoiceDate with a client-side fallback
-        // for docs the composite index can't serve.
-        const fetchSalesOrders = getDocs(
-            query(getTenantCollection(db, tenantId, 'salesOrders'), where('invoiceDate', '>=', dateFrom), where('invoiceDate', '<=', dateTo), orderBy('invoiceDate', 'desc')),
-        ).catch(() =>
-            getDocs(query(getTenantCollection(db, tenantId, 'salesOrders'), orderBy('invoiceDate', 'desc')))
-                .then(snap => ({ docs: snap.docs.filter(d => { const inv = (d.data() as any).invoiceDate || ''; return inv >= dateFrom && inv <= dateTo; }) }))
-                .catch(() => ({ docs: [] as any[] })),
-        );
-
-        fetchSalesOrders.then(sSnap => {
-            const rows: SalesBillRow[] = [];
-            for (const doc of (sSnap as any).docs) {
-                const row = resolveSalesBill(doc.id, doc.data() as RawSalesOrder);
-                if (row) rows.push(row);
-            }
-            setBills(rows);
-            setLoading(false);
-        }).catch(e => { console.error(e); setLoading(false); });
-    }, [tenantId, dateFrom, dateTo]);
 
     // ── Column filters + sort → displayRows ───────────────────────────────────
     const displayRows = useMemo((): SalesBillRow[] => {
@@ -973,7 +946,7 @@ export default function SalesReportPage() {
                 )}
             </div>
 
-            {loading ? (
+            {error ? <p role="alert">Sales report figures couldn’t be loaded.</p> : loading ? (
                 <div style={{ textAlign: 'center', padding: '4rem' }}><Loader2 className="animate-spin" size={28} style={{ margin: '0 auto' }} /></div>
             ) : (
                 <div className="glass-panel" style={{ borderRadius: '12px', overflow: 'hidden' }}>

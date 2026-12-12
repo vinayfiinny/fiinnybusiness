@@ -1,10 +1,12 @@
+import { erpDateKey, erpWeekStart } from '../utils/dateRanges';
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { query, getDocs, orderBy, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { getTenantCollection } from '../utils/tenantPath';
-import { classifySale, gstFromInclusive, resolveSaleLine, openingStock as calcOpeningStock } from '../utils/stockReport';
+import { resolveSalesBill } from '../utils/salesReport';
+import { gstFromInclusive, resolveSaleLine, openingStock as calcOpeningStock } from '../utils/stockReport';
 import {
     Package2, Loader2, Search, X, Download,
     Calendar, Eye, Pencil, ChevronUp, ChevronDown, Filter,
@@ -248,8 +250,6 @@ const CHANNEL_SEL_OPTS: { key: ChannelSel; label: string }[] = [
     { key: 'pos', label: 'B2C' },
 ];
 
-function toStr(d: Date) { return d.toISOString().slice(0, 10); }
-
 // Firestore Timestamp / serverTimestamp → epoch ms (for intra-day event ordering).
 function tsMs(x: any): number {
     if (!x) return 0;
@@ -259,14 +259,13 @@ function tsMs(x: any): number {
 }
 
 function periodRange(p: Period, cf: string, ct: string): [string, string] {
-    const now = new Date();
-    const t = toStr(now);
+    const today = erpDateKey();
     switch (p) {
-        case 'today':      return [t, t];
-        case 'this_week':  { const d = new Date(now); d.setDate(d.getDate() - d.getDay()); return [toStr(d), t]; }
-        case 'this_month': return [toStr(new Date(now.getFullYear(), now.getMonth(), 1)), t];
-        case 'all_time':   return ['2000-01-01', t];
-        case 'custom':     return cf && ct ? [cf, ct] : [t, t];
+        case 'today':      return [today, today];
+        case 'this_week':  return [erpWeekStart(today), today];
+        case 'this_month': return [today.slice(0, 7) + '-01', today];
+        case 'all_time':   return ['0001-01-01', today];
+        case 'custom':     return cf && ct ? [cf, ct] : [today, today];
     }
 }
 
@@ -275,8 +274,8 @@ function periodRange(p: Period, cf: string, ct: string): [string, string] {
 const fmtInr  = (n: number) => `₹${(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fmtNum  = (n: number) => n.toLocaleString('en-IN');
 const fmtDate = (s: string) => { if (!s) return '—'; const [y, m, d] = s.split('-'); return `${d}-${m}-${y}`; };
-const firstOfMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
-const todayStr = () => new Date().toISOString().slice(0, 10);
+const firstOfMonth = () => erpDateKey().slice(0, 7) + '-01';
+const todayStr = erpDateKey;
 
 const CHANNEL_CHIP: Record<TxnChannel, { label: string; bg: string; color: string }> = {
     purchase:   { label: 'Purchase',  bg: 'hsla(152,60%,40%,0.12)', color: '#10b981' },
@@ -560,13 +559,7 @@ export default function StockReportPage() {
         if (!tenantId) return;
         setLoading(true);
 
-        const fetchSalesOrders = getDocs(
-            query(getTenantCollection(db, tenantId, 'salesOrders'), where('invoiceDate', '>=', dateFrom), where('invoiceDate', '<=', dateTo), orderBy('invoiceDate', 'desc')),
-        ).catch(() =>
-            getDocs(query(getTenantCollection(db, tenantId, 'salesOrders'), orderBy('invoiceDate', 'desc')))
-                .then(snap => ({ docs: snap.docs.filter(d => { const inv = (d.data() as any).invoiceDate || ''; return inv >= dateFrom && inv <= dateTo; }) }))
-                .catch(() => ({ docs: [] as any[] })),
-        );
+        const fetchSalesOrders = getDocs(getTenantCollection(db, tenantId, 'salesOrders'));
 
         const fetchAdjustments = getDocs(query(
             getTenantCollection(db, tenantId, 'auditLogs'), where('action', '==', 'Stock Adjustment'),
@@ -592,18 +585,16 @@ export default function StockReportPage() {
 
             const prodMap = new Map(prods.map(p => [p.id, p]));
             const rows: SaleRow[] = [];
-            for (const doc of (sSnap as any).docs) {
-                const o = doc.data() as any;
-                if (o.status === 'cancelled') continue;
-                const orderNum = (o.orderNumber || '').trim();
-                const type: SaleRow['type'] = classifySale(orderNum);
-                const date = o.invoiceDate || '';
-                if (!date) continue;
+            for (const doc of sSnap.docs) {
+                const o = doc.data();
+                const bill = resolveSalesBill(doc.id, o);
+                if (!bill || bill.date < dateFrom || bill.date > dateTo) continue;
+                const { billNumber: orderNum, date, channel: type } = bill;
                 for (const li of (o.lineItems || [])) {
                     if (!li.productId) continue;
                     const prod = prodMap.get(li.productId);
                     const r = resolveSaleLine(li, prod);
-                    rows.push({ orderId: doc.id, orderNumber: orderNum, date, type, customerName: o.retailerName || o.buyerName || 'Walk-in Customer', productId: r.productId, productName: r.productName, qty: r.qty, unit: r.unit, rate: r.rate, amount: r.amount, gstPct: r.gstPct, batchNo: r.batchNo });
+                    rows.push({ orderId: doc.id, orderNumber: orderNum, date, type, customerName: bill.customerName, productId: r.productId, productName: r.productName, qty: r.qty, unit: r.unit, rate: r.rate, amount: r.amount, gstPct: r.gstPct, batchNo: r.batchNo });
                 }
             }
             setSaleRows(rows);
@@ -617,7 +608,7 @@ export default function StockReportPage() {
                 const ts = a.timestamp;
                 const when: Date | null = ts && typeof ts.toDate === 'function' ? ts.toDate() : null;
                 if (!when) continue;
-                const date = toStr(when);
+                const date = erpDateKey(when);
                 const before = Number(a.before?.quantity); const after = Number(a.after?.quantity);
                 if (!Number.isFinite(before) || !Number.isFinite(after)) continue;
                 const delta = after - before;

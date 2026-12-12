@@ -2,6 +2,7 @@ name: iOS IPA (Flutter export + ASC upload)
 
 env:
   BUILD_NUMBER: ${{ github.run_number }}
+  EXPECTED_FIREBASE_APP_ID: "1:1085936196639:ios:3cbdc12cca308cbc16492a"
 
 on:
   workflow_dispatch:
@@ -334,23 +335,32 @@ jobs:
           ls -lah build/ios/ipa || true
           ls -lah build/ios/archive || true
 
-      - name: Upload dSYMs to Crashlytics
-        if: success()
+      - name: Verify and package release dSYMs
         shell: bash
         run: |
-          set -euxo pipefail
-          cd ios && pod install --repo-update && cd ..
-          GSP_PATH="ios/Runner/GoogleService-Info.plist" \
-          ARCHIVE_DIR="build/ios/archive/Runner.xcarchive" \
-          bash scripts/upload_dsyms.sh
+          set -euo pipefail
+          archive="build/ios/archive/Runner.xcarchive"
+          binary="$archive/Products/Applications/Runner.app/Runner"
+          app_dsym="$archive/dSYMs/Runner.app.dSYM"
+          binary_uuids=$(xcrun dwarfdump --uuid "$binary" | awk '/^UUID:/ {print $2}' | sort -u)
+          dsym_uuids=$(xcrun dwarfdump --uuid "$app_dsym" | awk '/^UUID:/ {print $2}' | sort -u)
+          if [[ -z "$binary_uuids" || "$binary_uuids" != "$dsym_uuids" ]]; then
+            echo '::error::Runner.app dSYM UUIDs do not match the archived app binary.'
+            exit 1
+          fi
+          ditto -c -k --keepParent "$archive/dSYMs" build/ios/lifemap-dsyms.zip
 
-      - name: Archive dSYMs as artifact (optional backfill)
-        if: always()
+      - name: Retain dSYMs for backfill
         uses: actions/upload-artifact@v4
         with:
           name: dsym-${{ env.BUILD_NUMBER }}
-          path: build/ios/archive/Runner.xcarchive/dSYMs/**/*.dSYM
-          if-no-files-found: ignore
+          path: build/ios/lifemap-dsyms.zip
+          if-no-files-found: error
+
+      - name: Upload dSYMs to Crashlytics
+        env:
+          REQUIRE_DSYM_UPLOAD: '1'
+        run: bash scripts/upload_dsyms.sh
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
