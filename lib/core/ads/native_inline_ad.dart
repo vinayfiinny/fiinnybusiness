@@ -1,5 +1,4 @@
 // lib/core/ads/native_inline_ad.dart
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'ad_service.dart';
@@ -7,7 +6,7 @@ import 'ad_service.dart';
 class NativeInlineAd extends StatefulWidget {
   final String adUnitId;
   final EdgeInsets padding;
-  final int? inlineMaxHeight; 
+  final int? inlineMaxHeight;
   final void Function(bool isLoaded)? onLoadChanged;
   final TemplateType? forceTemplateType;
 
@@ -24,31 +23,29 @@ class NativeInlineAd extends StatefulWidget {
   State<NativeInlineAd> createState() => _NativeInlineAdState();
 }
 
-class _NativeInlineAdState extends State<NativeInlineAd> with AutomaticKeepAliveClientMixin {
+class _NativeInlineAdState extends State<NativeInlineAd>
+    with AutomaticKeepAliveClientMixin {
   NativeAd? _ad;
   bool _loaded = false;
   bool _isLoading = false;
-  Timer? _retryTimer;
 
   @override
   bool get wantKeepAlive => true;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
+  void initState() {
+    super.initState();
     _load();
   }
 
   @override
   void dispose() {
-    _retryTimer?.cancel();
     _ad?.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     if (_isLoading) return;
-    _retryTimer?.cancel();
     _isLoading = true;
 
     // Dispose old ad
@@ -58,11 +55,11 @@ class _NativeInlineAdState extends State<NativeInlineAd> with AutomaticKeepAlive
     widget.onLoadChanged?.call(false);
 
     if (!AdService.I.isEnabled) {
-       await AdService.initLater();
-       if (!mounted || !AdService.I.isEnabled) {
-         _isLoading = false;
-         return;
-       }
+      await AdService.initLater();
+      if (!mounted || !AdService.I.isEnabled) {
+        _isLoading = false;
+        return;
+      }
     }
 
     // Determine template based on height if not forced
@@ -98,7 +95,8 @@ class _NativeInlineAdState extends State<NativeInlineAd> with AutomaticKeepAlive
       ),
       listener: NativeAdListener(
         onAdLoaded: (ad) {
-          debugPrint('[NativeInlineAd] Loaded ad: ${ad.responseInfo?.responseId}');
+          debugPrint(
+              '[NativeInlineAd] Loaded ad: ${ad.responseInfo?.responseId}');
           if (!mounted) {
             ad.dispose();
             return;
@@ -120,8 +118,6 @@ class _NativeInlineAdState extends State<NativeInlineAd> with AutomaticKeepAlive
             _isLoading = false;
           });
           widget.onLoadChanged?.call(false);
-          // Retry later
-          _retryTimer = Timer(const Duration(seconds: 40), _load);
         },
       ),
     );
@@ -141,15 +137,15 @@ class _NativeInlineAdState extends State<NativeInlineAd> with AutomaticKeepAlive
 
     // Native Ad Template has fixed height ranges.
     // Small: Min 90dp.
-    // Medium: Min 250dp usually. 
+    // Medium: Min 250dp usually.
     // We let it take its natural size, constrained by width.
-    
+
     // We add padding.
     return Padding(
       padding: widget.padding,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          minWidth: 320, 
+          minWidth: 320,
           minHeight: 90,
           maxHeight: 400, // Reasonable max
         ),

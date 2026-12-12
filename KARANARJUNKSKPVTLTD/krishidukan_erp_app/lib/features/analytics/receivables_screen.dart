@@ -26,6 +26,8 @@ class _ReceivablesScreenState extends ConsumerState<ReceivablesScreen> {
   @override
   Widget build(BuildContext context) {
     final m = ref.watch(metricsProvider);
+    final billAmountsAvailable =
+        ref.watch(billsProvider).hasValue && !m.paymentAmountsMissing;
     final position = ref.watch(positionProvider);
 
     return Column(
@@ -65,19 +67,23 @@ class _ReceivablesScreenState extends ConsumerState<ReceivablesScreen> {
                     Expanded(
                       child: StatTile(
                         label: 'Received',
-                        value: fmtInrCompact(m.collected),
+                        value: billAmountsAvailable
+                            ? fmtInrCompact(m.collected)
+                            : '—',
                         sub: '${m.paidCount} bills fully paid',
                         icon: Icons.south_west_rounded,
                         color: AppColors.good,
                         onTap: () =>
-                            openBills(ref, status: BillStatusFilter.paid),
+                            openBills(ref, status: BillStatusFilter.received),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: StatTile(
                         label: 'Unpaid',
-                        value: fmtInrCompact(m.outstanding),
+                        value: billAmountsAvailable
+                            ? fmtInrCompact(m.outstanding)
+                            : '—',
                         sub: '${m.pendingCount + m.partialCount} bills open',
                         icon: Icons.schedule_rounded,
                         color: AppColors.critical,
@@ -88,6 +94,9 @@ class _ReceivablesScreenState extends ConsumerState<ReceivablesScreen> {
                   ],
                 ),
                 const SizedBox(height: 10),
+                if (m.paymentAmountsMissing)
+                  const EmptyNote(
+                      'Some partial online payments have no recorded amount.'),
                 _StatusBreakdown(
                   paid: m.paidCount,
                   partial: m.partialCount,

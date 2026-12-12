@@ -1,22 +1,20 @@
 # Crashlytics dSYM uploads
 
-## Automatic (CI)
-The `.github/workflows/ios-ipa.yml` workflow now:
-1. Ensures the Crashlytics `upload-symbols` tool is available via CocoaPods.
-2. Runs `scripts/upload_dsyms.sh` to upload every `.dSYM` bundle from `build/ios/archive/Runner.xcarchive/dSYMs`.
-3. Stores the `.dSYM` bundles as a GitHub Actions artifact for optional manual download/backfill.
+## Lifemap iOS releases
 
-The uploader script is non-fatal—if required files are missing, the step logs a warning and the build continues.
+The Runner target runs Crashlytics during Xcode archives. GitHub Actions also checks that the `Runner.app.dSYM` UUIDs match the archived executable, saves the full dSYM directory as the `dsym-<build-number>` artifact, and uploads every bundle to the Lifemap iOS app. A missing file or failed upload fails the Lifemap release job. If the upload fails, the artifact is available for recovery.
 
-## Backfill (historical builds)
-Use the **“dSYM Backfill (App Store Connect)”** workflow when a historical Crashlytics build reports missing symbols.
-Inputs:
-- `version` (e.g. `1.0.0`)
-- `build_number` (e.g. `193`)
+## Recover symbols for an existing release
 
-Secrets required (App Store Connect API key):
-- `ASC_KEY_ID`
-- `ASC_ISSUER_ID`
-- `ASC_KEY_P8_BASE64` (base64-encoded `.p8` contents)
+1. Open the Lifemap iOS app (`com.KaranArjunTechnologies.fiinny`) in Crashlytics and copy the missing UUID from the dSYMs tab.
+2. Download `dsym-<build-number>` from the original GitHub Actions run. For a Mac release, find the exact version and build in Xcode under **Window → Organizer → Archives**, select **Show in Finder**, then **Show Package Contents**. The symbols are in `dSYMs`.
+3. On a Mac, run `xcrun dwarfdump --uuid /path/to/Runner.app.dSYM` (or pass the relevant framework's dSYM) and match the UUID from Crashlytics.
+4. Zip the matching dSYM folder and upload the zip on the Crashlytics dSYMs tab. To upload from the repository on a Mac with CocoaPods installed, set `DSYM_DIR` to the folder containing the recovered bundles.
 
-The workflow downloads the official dSYM archive from App Store Connect, uploads all `.dSYM` bundles with the Crashlytics uploader, and archives them as a workflow artifact.
+```sh
+DSYM_DIR="/path/to/dSYMs" \
+EXPECTED_FIREBASE_APP_ID="1:1085936196639:ios:3cbdc12cca308cbc16492a" \
+REQUIRE_DSYM_UPLOAD=1 bash scripts/upload_dsyms.sh
+```
+
+The App Store Connect backfill workflow is for legacy bitcode builds. For Xcode 14 and later, Apple directs developers to retain the original archive. A new build has different UUIDs.

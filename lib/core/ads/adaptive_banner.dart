@@ -1,7 +1,5 @@
 // lib/core/ads/adaptive_banner.dart
-import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'ad_service.dart';
 
@@ -31,9 +29,8 @@ class _AdaptiveBannerState extends State<AdaptiveBanner>
     with AutomaticKeepAliveClientMixin {
   BannerAd? _ad;
   bool _loaded = false;
-  bool _isLoading = false;
-  bool _needsReload = false;
-  Timer? _retryTimer;
+  int? _width;
+  int _generation = 0;
 
   @override
   bool get wantKeepAlive => true;
@@ -41,6 +38,9 @@ class _AdaptiveBannerState extends State<AdaptiveBanner>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final width = MediaQuery.sizeOf(context).width.truncate();
+    if (_width == width) return;
+    _width = width;
     _load();
   }
 
@@ -55,14 +55,7 @@ class _AdaptiveBannerState extends State<AdaptiveBanner>
   }
 
   Future<void> _load() async {
-    _retryTimer?.cancel();
-    if (_isLoading) {
-      _needsReload = true;
-      return;
-    }
-    _isLoading = true;
-    _needsReload = false;
-
+    final generation = ++_generation;
     // Dispose previous ad
     _ad?.dispose();
     _ad = null;
@@ -80,17 +73,15 @@ class _AdaptiveBannerState extends State<AdaptiveBanner>
         _reportAdFailure('initialize ads', err, stack);
       }
 
-      if (!mounted) {
-        _completeLoad();
+      if (!mounted || generation != _generation) {
         return;
       }
       if (!AdService.I.isEnabled) {
-        _completeLoad();
         return;
       }
     }
 
-    final width = MediaQuery.of(context).size.width.truncate();
+    final width = _width!;
     AdSize? size;
     try {
       if (widget.inline) {
@@ -101,16 +92,11 @@ class _AdaptiveBannerState extends State<AdaptiveBanner>
             width);
       }
     } catch (err) {
-      // If we fail to get size, retry later
       debugPrint('[AdaptiveBanner] Failed to get ad size: $err');
-      _scheduleRetry();
-      _completeLoad();
       return;
     }
 
-    if (size == null) {
-      _scheduleRetry();
-      _completeLoad();
+    if (!mounted || generation != _generation || size == null) {
       return;
     }
 
@@ -123,7 +109,7 @@ class _AdaptiveBannerState extends State<AdaptiveBanner>
         request: AdService.buildAdRequest(),
         listener: BannerAdListener(
           onAdLoaded: (ad) {
-            if (!mounted) {
+            if (!mounted || generation != _generation) {
               ad.dispose();
               bannerDisposed = true;
               return;
@@ -137,15 +123,13 @@ class _AdaptiveBannerState extends State<AdaptiveBanner>
           onAdFailedToLoad: (ad, error) {
             ad.dispose();
             bannerDisposed = true;
-            if (!mounted) return;
+            if (!mounted || generation != _generation) return;
             setState(() {
               _loaded = false;
               _ad = null;
             });
             widget.onLoadChanged?.call(false);
-            debugPrint(
-                '[AdaptiveBanner] Banner failed to load: $error. Retrying in 30s...');
-            _scheduleRetry();
+            debugPrint('[AdaptiveBanner] Banner failed to load: $error');
           },
         ),
       );
@@ -154,34 +138,11 @@ class _AdaptiveBannerState extends State<AdaptiveBanner>
       debugPrint('[AdaptiveBanner] Exception loading banner: $err');
       banner?.dispose();
       bannerDisposed = true;
-      _scheduleRetry();
     }
 
     if (!mounted && banner != null && !bannerDisposed) {
       banner.dispose();
       bannerDisposed = true;
-    }
-
-    _completeLoad();
-  }
-
-  void _scheduleRetry() {
-    if (!mounted) return;
-    _retryTimer?.cancel();
-    _retryTimer = Timer(const Duration(seconds: 30), () {
-      if (mounted) _load();
-    });
-  }
-
-  void _completeLoad() {
-    final shouldReload = _needsReload;
-    _isLoading = false;
-    _needsReload = false;
-    if (shouldReload && mounted) {
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        // Only load if not already retrying
-        if (mounted && _retryTimer == null) _load();
-      });
     }
   }
 
@@ -192,7 +153,6 @@ class _AdaptiveBannerState extends State<AdaptiveBanner>
 
   @override
   void dispose() {
-    _retryTimer?.cancel();
     _ad?.dispose();
     super.dispose();
   }

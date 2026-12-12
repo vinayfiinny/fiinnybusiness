@@ -1,3 +1,5 @@
+import { erpDateKey } from '../utils/dateRanges';
+import { salesReportDate } from '../utils/salesReport';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams, useLocation, Link } from 'react-router-dom';
@@ -47,6 +49,7 @@ interface Product {
     boxCapacity: number;
     baseUnit: string;
     unit?: string;
+    unitSize?: number;   // Numeric package size (e.g. 5 for a "5 Kg" bag)
     quantity: number;
     loosePieces: number;
     gstPct?: number;
@@ -373,7 +376,7 @@ export default function POSPage() {
     // (src/i18n.ts), so `{ lng }` resolves synchronously.
     const [billLang, setBillLang] = useState<string>((i18n.language || 'en').split('-')[0]);
     const L = (key: string): string => t(`pos_bill.${key}`, { lng: billLang }) as string;
-    const today = new Date().toISOString().split('T')[0];
+    const today = erpDateKey();
     const [invoiceDate, setInvoiceDate] = useState<string>(today);
     // null = auto-detect from cart products; string[] = user's manual selection
     const [invoiceCategories, setInvoiceCategories] = useState<string[] | null>(null);
@@ -992,7 +995,7 @@ export default function POSPage() {
                 // Preserve the original creation time when editing; only a truly
                 // new bill gets a fresh createdAt. updatedAt marks the edit itself.
                 ...(editingOrder ? { updatedAt: serverTimestamp() } : { createdAt: serverTimestamp() }),
-                invoiceDate: new Date().toISOString().split('T')[0],
+                invoiceDate: (editingOrder && salesReportDate(editingOrder)) || erpDateKey(),
             };
 
             // ── Stock validation + FIFO batch deduction ────────────────────
@@ -1849,7 +1852,7 @@ export default function POSPage() {
                                                             value={toMonthYear(rowMeta[item.id]?.expDate ?? (item.expiryDate || ''))}
                                                             onChange={e => setRowMeta(m => ({ ...m, [item.id]: { ...m[item.id], expDate: fromMonthYear(e.target.value) } }))} />
                                                     </td>
-                                                    <td style={{ border: '1px solid #e8e8e8', padding: '3px 2px', textAlign: 'center', fontSize: '0.72rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.unit || item.baseUnit}</td>
+                                                    <td style={{ border: '1px solid #e8e8e8', padding: '3px 2px', textAlign: 'center', fontSize: '0.72rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.unitSize && item.unitSize > 0 ? `${item.unitSize} ${item.unit || item.baseUnit || ''}`.trim() : (item.unit || item.baseUnit)}</td>
                                                     <td style={{ border: '1px solid #e8e8e8', padding: '1px 2px' }}>
                                                         <input type="number" min="0" className="pinv-input" style={{ textAlign: 'center', fontWeight: 700, fontSize: '0.78rem' }} value={item.cartQuantity}
                                                             ref={el => { qtyRefs.current[item.id] = el; }}
@@ -2211,7 +2214,7 @@ export default function POSPage() {
                                                         onChange={e => setRowMeta(m => ({ ...m, [item.id]: { ...m[item.id], batchNo: e.target.value } }))} /></td>
                                                     <td><input type="text" className="pinv-input" style={{ textAlign: 'center', fontSize: '0.72rem', width: '100%' }} placeholder="MM/YY" value={toMonthYear(rowMeta[item.id]?.expDate ?? (item.expiryDate || ''))}
                                                         onChange={e => setRowMeta(m => ({ ...m, [item.id]: { ...m[item.id], expDate: fromMonthYear(e.target.value) } }))} /></td>
-                                                    <td style={{ textAlign: 'center' }}>{item.unit || item.baseUnit}</td>
+                                                    <td style={{ textAlign: 'center' }}>{item.unitSize && item.unitSize > 0 ? `${item.unitSize} ${item.unit || item.baseUnit || ''}`.trim() : (item.unit || item.baseUnit)}</td>
                                                     <td style={{ textAlign: 'center', fontWeight: 600 }}><input type="number" min="0" className="pinv-input" style={{ textAlign: 'center', fontWeight: 600 }} value={item.cartQuantity}
                                                         ref={el => { qtyRefs.current[item.id] = el; }}
                                                         onChange={e => setQty(item.id, Number(e.target.value))}

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/audit.dart';
 import '../../core/parse.dart';
 import '../../core/tenant_path.dart';
+import '../../core/time_range.dart';
 import '../auth/auth_repository.dart';
 import '../customers/customer.dart';
 import 'billing_math.dart';
@@ -84,7 +85,7 @@ class B2bHeader {
     this.transporterId = '',
     this.transporterName = '',
     this.transporterContact = '',
-  }) : invoiceDate = invoiceDate ?? DateTime.now();
+  }) : invoiceDate = invoiceDate ?? erpDay(DateTime.now());
 
   DateTime invoiceDate;
   String modeOfPayment;
@@ -348,7 +349,7 @@ class BillingRepository {
 
     final counterRef = _col('counters').doc('posBillCounter');
     final orderRef = _col('salesOrders').doc();
-    final today = isoDay(DateTime.now());
+    final today = isoDay(erpDay(DateTime.now()));
     late String number;
     late _StockStage stage;
 
