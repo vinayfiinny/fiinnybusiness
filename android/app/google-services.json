@@ -63,6 +63,51 @@
             }
           ]
         }
+      },
+      "admob_app_id": "ca-app-pub-5891610127665684~2144640230"
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1085936196639:android:b8c06cdfe2d9439516492a",
+        "android_client_info": {
+          "package_name": "com.fiinny.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1085936196639-6v4n6nksu37fc5tmntftbc24s12efmcs.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.fiinny.app",
+            "certificate_hash": "050ca1897da0b59a29862f5cf5c97d68b51cf750"
+          }
+        },
+        {
+          "client_id": "1085936196639-ffl2rshle55b6ukgq22u5agku68mqpr1.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyABuimmTbHwrxY-w7xhRrf-LWOu4gLVfnk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1085936196639-ffl2rshle55b6ukgq22u5agku68mqpr1.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "1085936196639-ful1a37opigvpkrfnkvkpitue5fcbd00.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.KaranArjunTechnologies.fiinny"
+              }
+            }
+          ]
+        }
       }
     }
   ],
