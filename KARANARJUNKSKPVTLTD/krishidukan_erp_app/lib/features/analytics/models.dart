@@ -63,9 +63,7 @@ class Bill {
   bool get canNote => (retailerId ?? '').isNotEmpty;
 
   static Bill fromSalesOrder(String id, Map<String, dynamic> d) {
-    final number = str(d['orderNumber']).trim();
-    final isB2B =
-        d['invoiceType'] == 'B2B_GST' || _legacyB2bNumber.hasMatch(number);
+    final isB2B = isB2bOrder(d);
     final amount = _num(
         d['grandTotal'] ?? d['netAmount'] ?? d['totalAmount'] ?? d['amount']);
     final paid = _amountPaid(d, amount);
@@ -124,6 +122,10 @@ final _legacyB2bNumber = RegExp(
   caseSensitive: false,
 );
 final _dateOnly = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+
+bool isB2bOrder(Map<String, dynamic> order) =>
+    order['invoiceType'] == 'B2B_GST' ||
+    _legacyB2bNumber.hasMatch(str(order['orderNumber']).trim());
 
 bool isLiveBill(Map<String, dynamic> order) =>
     order['deleted'] != true &&
@@ -225,6 +227,7 @@ class PositionSnapshot {
   const PositionSnapshot({
     required this.supplierOutstanding,
     required this.retailerOutstanding,
+    this.unassignedDue = 0,
     required this.inventoryValue,
     required this.purchaseFlow,
     required this.paymentFlow,
@@ -233,6 +236,7 @@ class PositionSnapshot {
 
   final double supplierOutstanding;
   final double retailerOutstanding;
+  final double unassignedDue;
   final double inventoryValue;
   final List<DatedAmount> purchaseFlow;
   final List<DatedAmount> paymentFlow;

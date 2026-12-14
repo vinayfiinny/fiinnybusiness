@@ -49,7 +49,7 @@ const COL_LABELS: Record<ColKey, string> = {
     customer:    'Customer Name',
     address:     'Address',
     billAmount:  'Bill Amount',
-    paymentType: 'Payment Type',
+    paymentType: 'Payment Status',
     amountPaid:  'Amount Paid',
     outstanding: 'Credit / Outstanding',
 };
@@ -116,8 +116,8 @@ const CHANNEL_SEL_OPTS: { key: ChannelSel; label: string }[] = [
 type PaymentSel = 'all' | PaymentType;
 const PAYMENT_SEL_OPTS: { key: PaymentSel; label: string }[] = [
     { key: 'all',     label: 'All' },
-    { key: 'cash',    label: 'Cash' },
-    { key: 'credit',  label: 'Credit' },
+    { key: 'cash',    label: 'Paid' },
+    { key: 'credit',  label: 'Pending' },
     { key: 'partial', label: 'Partial' },
 ];
 
@@ -421,7 +421,7 @@ export default function SalesReportPage() {
         'Customer Name': r.customerName,
         'Address': r.address,
         'Bill Amount': r.billAmount.toFixed(2),
-        'Payment Type': PAYMENT_TYPE_LABEL[r.paymentType],
+        'Payment Status': PAYMENT_TYPE_LABEL[r.paymentType],
         'Amount Paid': r.amountPaid.toFixed(2),
         'Credit / Outstanding': r.outstanding.toFixed(2),
     }));
@@ -703,7 +703,7 @@ export default function SalesReportPage() {
             ); break;
             case 'paymentType': inner = (
                 <div style={hdrColStyle}>
-                    <span>Payment Type</span>
+                    <span>Payment Status</span>
                     <select value={paymentSel} onChange={e => setPaymentSel(e.target.value as PaymentSel)}
                         className="input-field" style={{ margin: 0, width: '100%', minWidth: 0, padding: '0.25rem 0.4rem', fontSize: '0.75rem', fontWeight: 400 }}>
                         {PAYMENT_SEL_OPTS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
@@ -865,7 +865,7 @@ export default function SalesReportPage() {
                         <ReceiptText size={26} /> Sales Report
                     </h1>
                     <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                        All sales bills — customer, amount, payment type, paid &amp; credit outstanding across the selected data range.
+                        All sales bills — customer, amount, payment status, paid &amp; credit outstanding across the selected data range.
                     </p>
                     <p style={{ color: 'var(--text-tertiary)', fontSize: '0.75rem', marginTop: '0.2rem' }}>
                         Data range: {fmtDate(dateFrom)} – {fmtDate(dateTo)}

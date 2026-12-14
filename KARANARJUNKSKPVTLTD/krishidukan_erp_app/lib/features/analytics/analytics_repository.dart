@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/parse.dart';
 import '../../core/tenant_path.dart';
 import '../auth/auth_repository.dart';
+import '../customers/customer.dart';
 import '../subscription/subscription_repository.dart';
 import 'models.dart';
 
@@ -43,6 +44,7 @@ class AnalyticsRepository {
   Stream<PositionSnapshot> watchPosition() => _watchCollections([
         'suppliers',
         'retailers',
+        'salesOrders',
         'products',
         'purchaseOrders',
         'supplierInvoices',
@@ -59,13 +61,34 @@ class AnalyticsRepository {
       (s, d) => s + asDouble(d.data()['outstandingBalance']),
     );
 
-    // Retailer dues: totalSales − totalPaid, denormalized on each retailer doc
-    // and kept in sync by every invoice/payment mutation in the web ERP.
+    // Manual Khata payments update bills without touching retailer counters.
+    final customers = [
+      for (final d in retailers)
+        if (d.data()['deleted'] != true) Customer.fromDoc(d.id, d.data()),
+    ];
+    final index = CustomerIndex(customers);
+    final ids = customers.map((c) => c.id).toSet();
+    var unassignedDue = 0.0;
+    final counterDues = <String, double>{};
+    for (final doc in records['salesOrders']!) {
+      final data = doc.data();
+      if (!isLiveBill(data) || isB2bOrder(data)) continue;
+      final id = index.owner(data);
+      final outstanding = Bill.fromSalesOrder(doc.id, data).outstanding;
+      if (id == null || !ids.contains(id)) {
+        unassignedDue += outstanding;
+      } else {
+        counterDues[id] = (counterDues[id] ?? 0) + outstanding;
+      }
+    }
     final dues = <NamedAmount>[];
-    var retailerOutstanding = 0.0;
+    var retailerOutstanding = unassignedDue;
     for (final d in retailers) {
       final data = d.data();
-      final due = asDouble(data['totalSales']) - asDouble(data['totalPaid']);
+      if (data['deleted'] == true) continue;
+      final due = data['channel'] == 'pos'
+          ? counterDues[d.id] ?? 0.0
+          : asDouble(data['totalSales']) - asDouble(data['totalPaid']);
       if (due <= 0) continue;
       retailerOutstanding += due;
       dues.add(NamedAmount(
@@ -107,6 +130,7 @@ class AnalyticsRepository {
     return PositionSnapshot(
       supplierOutstanding: supplierOutstanding,
       retailerOutstanding: retailerOutstanding,
+      unassignedDue: unassignedDue,
       inventoryValue: inventoryValue,
       purchaseFlow: purchaseFlow,
       paymentFlow: paymentFlow,

@@ -1,7 +1,7 @@
 import { erpDateKey, erpWeekStart } from '../utils/dateRanges';
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { query, getDocs, orderBy, where } from 'firebase/firestore';
+import { query, onSnapshot, orderBy, where, type QuerySnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { getTenantCollection } from '../utils/tenantPath';
@@ -545,6 +545,7 @@ export default function StockReportPage() {
     const [movements, setMovements]   = useState<Movement[]>([]);
     const [saleRows, setSaleRows]     = useState<SaleRow[]>([]);
     const [adjustEvents, setAdjustEvents] = useState<AdjustEvent[]>([]);
+    const [loadError, setLoadError] = useState(false);
     const [loading, setLoading]       = useState(true);
 
     // Measure header height so the grand-total row sticks just below it.
@@ -559,21 +560,19 @@ export default function StockReportPage() {
         if (!tenantId) return;
         setLoading(true);
 
-        const fetchSalesOrders = getDocs(getTenantCollection(db, tenantId, 'salesOrders'));
-
-        const fetchAdjustments = getDocs(query(
-            getTenantCollection(db, tenantId, 'auditLogs'), where('action', '==', 'Stock Adjustment'),
-        )).catch(() => ({ docs: [] as any[] }));
-
-        Promise.all([
-            getDocs(query(getTenantCollection(db, tenantId, 'products'))),
-            getDocs(query(getTenantCollection(db, tenantId, 'inventoryBatches'))),
-            // Fetch the whole ledger up to dateTo (not just the range) so Opening
-            // Stock can be reconstructed from balances recorded *before* dateFrom.
-            getDocs(query(getTenantCollection(db, tenantId, 'stockMovements'), where('date', '<=', dateTo), orderBy('date', 'desc'))).catch(() => ({ docs: [] as any[] })),
-            fetchSalesOrders,
-            fetchAdjustments,
-        ]).then(([pSnap, bSnap, mSnap, sSnap, aSnap]) => {
+        setLoadError(false);
+        const sources = [
+            getTenantCollection(db, tenantId, 'products'),
+            getTenantCollection(db, tenantId, 'inventoryBatches'),
+            query(getTenantCollection(db, tenantId, 'stockMovements'), where('date', '<=', dateTo), orderBy('date', 'desc')),
+            getTenantCollection(db, tenantId, 'salesOrders'),
+            query(getTenantCollection(db, tenantId, 'auditLogs'), where('action', '==', 'Stock Adjustment')),
+        ];
+        const latest = new Map<number, QuerySnapshot>();
+        const stop = sources.map((source, i) => onSnapshot(source, snap => {
+            latest.set(i, snap);
+            if (latest.size !== sources.length) return;
+            const [pSnap, bSnap, mSnap, sSnap, aSnap] = sources.map((_, index) => latest.get(index)!);
             const prods = (pSnap.docs.map(d => ({ id: d.id, ...d.data() })) as Product[])
                 // Default display order: alphabetical by product name. Clicking a
                 // sortable column header still overrides this (see displayRows).
@@ -619,7 +618,8 @@ export default function StockReportPage() {
             }
             setAdjustEvents(adjEvents);
             setLoading(false);
-        }).catch(e => { console.error(e); setLoading(false); });
+        }, () => { setLoading(false); setLoadError(true); }));
+        return () => stop.forEach(unsubscribe => unsubscribe());
     }, [tenantId, dateFrom, dateTo]);
 
     // ── Lookups ───────────────────────────────────────────────────────────────
@@ -1495,7 +1495,7 @@ export default function StockReportPage() {
                 )}
             </div>
 
-            {loading ? (
+            {loadError ? <p role="alert">Could not load the complete stock ledger. Please retry.</p> : loading ? (
                 <div style={{ textAlign: 'center', padding: '4rem' }}><Loader2 className="animate-spin" size={28} style={{ margin: '0 auto' }} /></div>
             ) : (
                 <div className="glass-panel" style={{ borderRadius: '12px', overflow: 'hidden' }}>

@@ -301,7 +301,7 @@ export function AnalyticsPage() {
                         <KpiCard
                             label="Retailer Outstanding"
                             value={'₹' + formatRupees(positionData.retailerOutstanding)}
-                            sub="Total receivable from retailers"
+                            sub={positionData.unassignedDue ? `Includes ₹${formatRupees(positionData.unassignedDue)} in unmatched POS bills` : 'Total due from customers'}
                             icon={Building2}
                             border="#f97316"
                             bg="rgba(249,115,22,0.07)"

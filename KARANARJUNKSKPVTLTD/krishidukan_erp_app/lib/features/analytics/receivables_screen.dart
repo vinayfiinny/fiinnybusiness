@@ -59,6 +59,8 @@ class _ReceivablesScreenState extends ConsumerState<ReceivablesScreen> {
                     customers: p?.customerDues.length ?? 0,
                   ),
                 ),
+                if ((position.valueOrNull?.unassignedDue ?? 0) > 0)
+                  Text('Includes ${fmtInrExact(position.requireValue!.unassignedDue)} on POS bills without a unique customer match.'),
                 const SectionHeader('This period'),
                 const RangeSelector(),
                 const SizedBox(height: 12),
@@ -112,6 +114,7 @@ class _ReceivablesScreenState extends ConsumerState<ReceivablesScreen> {
                   data: (p) {
                     final dues = p?.customerDues ?? const [];
                     if (dues.isEmpty) {
+                      if ((p?.unassignedDue ?? 0) > 0) return const EmptyNote('No dues linked to a customer profile.');
                       return const EmptyNote('No pending dues — all settled.',
                           icon: Icons.verified_outlined);
                     }

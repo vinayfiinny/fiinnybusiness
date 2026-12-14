@@ -24,8 +24,8 @@ export type { SaleChannel };
 export type PaymentType = 'cash' | 'credit' | 'partial';
 
 export const PAYMENT_TYPE_LABEL: Record<PaymentType, string> = {
-    cash:    'Cash',
-    credit:  'Credit',
+    cash:    'Paid',
+    credit:  'Pending',
     partial: 'Partial',
 };
 

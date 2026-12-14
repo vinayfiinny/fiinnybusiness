@@ -102,7 +102,7 @@ export default function B2CDashboardPage() {
             <div style={{ marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '1rem' }}>
                 <div>
                     <h1 className="primary-gradient-text" style={{ fontSize: '2rem' }}>B2C Dashboard</h1>
-                    <p style={{ color: 'var(--text-secondary)' }}>Point-of-sale performance — walk-in & retail counter only.</p>
+                    <p style={{ color: 'var(--text-secondary)' }}>Gross counter sales before returns · unpaid balances after returns.</p>
                 </div>
                 <Link to="/pos" className="btn btn-primary animate-pulse" style={{ textDecoration: 'none' }}>
                     <ShoppingCart size={20} /> New POS Bill
@@ -115,7 +115,7 @@ export default function B2CDashboardPage() {
                 <KpiCard label="This Month" value={fmtINR(stats.monthRevenue)} sub={`${stats.monthCount} bills this month`} icon={Calendar} color="rgba(99,102,241,0.07)" border="#818cf8" />
                 <KpiCard label="Avg Order Value" value={fmtINR(stats.avgOrderValue)} sub={`across ${stats.monthCount} bills this month`} icon={TrendingUp} color="rgba(245,158,11,0.07)" border="#f59e0b" />
                 <KpiCard label="Cash Sales" value={fmtINR(stats.cashRevenue)} sub="this month · Cash" icon={IndianRupee} color="rgba(16,185,129,0.05)" border="#34d399" />
-                <KpiCard label="Credit / UPI Sales" value={fmtINR(stats.creditRevenue)} sub="this month · non-cash" icon={CreditCard} color="rgba(96,165,250,0.07)" border="#60a5fa" />
+                <KpiCard label="Other Sales" value={fmtINR(stats.creditRevenue)} sub="non-cash or unspecified" icon={CreditCard} color="rgba(96,165,250,0.07)" border="#60a5fa" />
                 <KpiCard label="Pending / Unpaid" value={fmtINR(stats.pendingDues)} sub={`${stats.pendingCount} open invoices`} icon={Clock} color="rgba(239,68,68,0.07)" border="#f87171" />
             </div>
 
@@ -173,12 +173,12 @@ export default function B2CDashboardPage() {
                             {stats.monthRevenue > 0 && Math.round(stats.cashRevenue * 100 / stats.monthRevenue) > 8 ? `Cash ${Math.round(stats.cashRevenue * 100 / stats.monthRevenue)}%` : ''}
                         </div>
                         <div style={{ flex: stats.creditRevenue, background: '#818cf8', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '0.75rem', fontWeight: 700, minWidth: '2px' }}>
-                            {stats.monthRevenue > 0 && Math.round(stats.creditRevenue * 100 / stats.monthRevenue) > 8 ? `Credit/UPI ${Math.round(stats.creditRevenue * 100 / stats.monthRevenue)}%` : ''}
+                            {stats.monthRevenue > 0 && Math.round(stats.creditRevenue * 100 / stats.monthRevenue) > 8 ? `Other ${Math.round(stats.creditRevenue * 100 / stats.monthRevenue)}%` : ''}
                         </div>
                     </div>
                     <div style={{ display: 'flex', gap: '1.5rem', marginTop: '0.5rem', fontSize: '0.78rem', color: 'var(--text-tertiary)' }}>
                         <span>🟢 Cash: {fmtINR(stats.cashRevenue)}</span>
-                        <span>🟣 Credit/UPI: {fmtINR(stats.creditRevenue)}</span>
+                        <span>🟣 Other: {fmtINR(stats.creditRevenue)}</span>
                     </div>
                 </div>
             )}

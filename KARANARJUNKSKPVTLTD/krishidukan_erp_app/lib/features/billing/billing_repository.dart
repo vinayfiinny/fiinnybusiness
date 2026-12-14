@@ -166,24 +166,6 @@ class BillingRepository {
       await peekCounter('b2bInvoiceCounter', 'lastInvoiceNumber'),
       DateTime.now());
 
-  /// fetchLiveOutstanding (POSPage.tsx) — latest 500 bills, non-B2B,
-  /// matched by name else phone.
-  Future<double> khataOutstanding(String name, String phone) async {
-    if (name.trim().isEmpty && phoneKey(phone).isEmpty) return 0;
-    final s = await _col('salesOrders')
-        .orderBy('createdAt', descending: true)
-        .limit(500)
-        .get();
-    var total = 0.0;
-    for (final d in s.docs) {
-      final e = d.data();
-      if (str(e['invoiceType']) == 'B2B_GST' || isVoidBill(e)) continue;
-      if (!khataCustomerMatches(e, name, phone)) continue;
-      total += khataBillBalance(e).outstanding;
-    }
-    return total;
-  }
-
   /// applyRetailerBalance (B2BInvoicePage.tsx) — bills by retailerId minus
   /// the payments subcollection.
   Future<double> partnerOutstanding(String retailerId) async {
