@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/widgets/support_call_card.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -32,18 +33,6 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
   bool _submitting = false;
 
   String get _catalogUrl => '${AppConfig.apiBaseUrl}/catalog';
-
-  Future<void> _callSupport() async {
-    final phone = Uri(scheme: 'tel', path: AppConfig.supportPhone);
-    try {
-      if (await launchUrl(phone, mode: LaunchMode.externalApplication)) return;
-    } catch (_) {}
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open the phone app.')),
-      );
-    }
-  }
 
   Future<void> _openCatalog() async {
     try {
@@ -392,42 +381,9 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
           // ── Contact form ─────────────────────────────────────────────────
           Text(isHindi ? 'हमसे संपर्क करें' : 'Get in Touch', style: AppTextStyles.heading3),
           const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.primary,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.call_outlined, color: Colors.white, size: 28),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(isHindi ? 'मदद के लिए सीधे कॉल करें' : 'Call us directly',
-                          style: AppTextStyles.bodyMedium.copyWith(color: Colors.white)),
-                      const SizedBox(height: 3),
-                      InkWell(
-                        onTap: _callSupport,
-                        child: Text('+91 86580 32751',
-                            style: AppTextStyles.bodySmall.copyWith(
-                              color: Colors.white,
-                              decoration: TextDecoration.underline,
-                              decorationColor: Colors.white,
-                            )),
-                      ),
-                    ],
-                  ),
-                ),
-                TextButton(
-                  onPressed: _callSupport,
-                  style: TextButton.styleFrom(foregroundColor: Colors.white),
-                  child: Text(isHindi ? 'कॉल करें' : 'Call now'),
-                ),
-              ],
-            ),
+          SupportCallCard(
+            title: isHindi ? 'मदद के लिए सीधे कॉल करें' : 'Call us directly',
+            isHindi: isHindi,
           ),
           const SizedBox(height: 16),
           Form(

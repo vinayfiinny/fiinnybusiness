@@ -1,3 +1,4 @@
+import SupportPhones from "./support-phones";
 import Link from "next/link";
 import { SEO_CATEGORIES } from "../../app/lib/seo/category-meta";
 import { LEGAL_ROUTES } from "../../app/lib/legal-constants";
@@ -126,12 +127,7 @@ export function SiteFooter() {
               KrishiDukan Private Limited
             </p>
             <p>Gurugram, Sector 52, 122003</p>
-            <a
-              href="tel:+918658032751"
-              className="block pt-1 font-bold text-primary hover:underline"
-            >
-              +91 86580 32751
-            </a>
+            <SupportPhones className="flex-col text-primary" />
           </div>
         </div>
       </div>

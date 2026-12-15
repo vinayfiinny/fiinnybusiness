@@ -5,6 +5,7 @@
 
 'use client';
 
+import SupportPhones from "../../components/shared/support-phones";
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { useRouter } from 'next/navigation';
@@ -183,6 +184,7 @@ export default function HelpView({ onNavigate, user, userRole }: HelpViewProps) 
                 Contact Support
               </button>
             </div>
+            <SupportPhones primary={t('supportPrimary')} secondary={t('supportSecondary')} className="mt-3 text-sm text-white" />
           </motion.div>
         </div>
       </section>

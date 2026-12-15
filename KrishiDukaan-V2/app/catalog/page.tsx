@@ -1,3 +1,4 @@
+import SupportPhones from "../../components/shared/support-phones";
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
@@ -146,7 +147,7 @@ export default function CatalogPage() {
               <div className="catalog-feature" key={title}><div className="catalog-feature-icon"><Icon size={22} /></div><h3>{title}</h3><p>{body}</p></div>
             ))}
           </div>
-          <div className="catalog-note"><Headphones size={20} /><span>Need help while ordering? Call KrishiDukan directly at <strong>+91 86580 32751</strong>.</span></div>
+          <div className="catalog-note"><Headphones size={20} /><span>Need help while ordering? Call KrishiDukan<SupportPhones /></span></div>
           <PageFooter number="02" />
         </article>
 
@@ -302,7 +303,7 @@ export default function CatalogPage() {
             </div>
             <div className="catalog-contact-panel">
               <div className="catalog-contact-details">
-                <div><small>CALL US</small><a href="tel:+918658032751">+91 86580 32751</a></div>
+                <div><small>CALL US</small><SupportPhones className="flex-col" /></div>
                 <div><small>EMAIL</small><a href={`mailto:${COMPANY.supportEmail}`}>{COMPANY.supportEmail}</a></div>
                 <div><small>OPEN THIS CATALOG</small><a href={`${SITE_URL}/catalog`}>krishidukan.com/catalog</a></div>
               </div>

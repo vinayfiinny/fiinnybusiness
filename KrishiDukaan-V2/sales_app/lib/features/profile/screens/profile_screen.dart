@@ -119,10 +119,20 @@ class ProfileScreen extends ConsumerWidget {
                 const Divider(height: 1, indent: 58),
                 _Row(
                   icon: Icons.call_outlined,
-                  title: 'Call support',
+                  title: 'Call support · Primary',
                   subtitle: AppConfig.supportPhone,
                   onTap: () => launchUrl(
                     Uri(scheme: 'tel', path: AppConfig.supportPhone),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
+                const Divider(height: 1, indent: 58),
+                _Row(
+                  icon: Icons.call_outlined,
+                  title: 'Call support · Secondary',
+                  subtitle: AppConfig.secondarySupportPhone,
+                  onTap: () => launchUrl(
+                    Uri(scheme: 'tel', path: AppConfig.secondarySupportPhone),
                     mode: LaunchMode.externalApplication,
                   ),
                 ),

@@ -6,6 +6,7 @@ import '../../../core/constants/app_config.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../core/providers/user_provider.dart';
 import '../../../core/widgets/app_brand_icon.dart';
+import '../../../core/widgets/support_call_card.dart';
 import '../../../core/widgets/app_top_bar.dart';
 import '../data/support_repository.dart';
 
@@ -138,18 +139,10 @@ class _SupportScreenState extends ConsumerState<SupportScreen> {
             ),
           ),
           const SizedBox(height: 12),
+          const SupportCallCard(title: 'Call KrishiDukan support'),
+          const SizedBox(height: 10),
           Row(
             children: [
-              Expanded(
-                child: _ContactCard(
-                  icon: Icons.call,
-                  label: 'Call',
-                  sub: 'Talk to us',
-                  color: AppColors.primary,
-                  onTap: () => _launch(Uri.parse('tel:${AppConfig.supportPhone}')),
-                ),
-              ),
-              const SizedBox(width: 10),
               Expanded(
                 child: _ContactCard(
                   icon: Icons.chat,

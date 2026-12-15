@@ -1,5 +1,6 @@
 "use client";
 
+import SupportPhones from "./support-phones";
 import Link from 'next/link';
 import { ICONS } from '../../app/constants';
 import { useI18n } from '../../app/i18n/I18nContext';
@@ -156,9 +157,7 @@ export default function Footer({ onNavigate, onCategoryClick }: FooterProps) {
               </button>
               <p className="font-semibold text-on-surface">KrishiDukan Private Limited</p>
               <p>Gurugram, Sector 52, 122003</p>
-              <a href="tel:+918658032751" className="block font-bold text-primary hover:underline">
-                +91 86580 32751
-              </a>
+              <SupportPhones primary={t('supportPrimary')} secondary={t('supportSecondary')} className="flex-col text-primary" />
               <a href={`mailto:${COMPANY.supportEmail}`} className="block font-bold text-primary hover:underline break-all">
                 {COMPANY.supportEmail}
               </a>

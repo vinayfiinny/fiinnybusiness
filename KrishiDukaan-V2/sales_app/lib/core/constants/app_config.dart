@@ -28,5 +28,6 @@ class AppConfig {
   static const defaultLng = 73.8567;
 
   static const supportEmail = 'support@krishidukan.com';
-  static const supportPhone = '+918658032751';
+  static const supportPhone = '+919307199040';
+  static const secondarySupportPhone = '+918658032751';
 }

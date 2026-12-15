@@ -1,5 +1,6 @@
 "use client";
 
+import SupportPhones from "../../components/shared/support-phones";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, HeadphonesIcon, Loader2, MessageCircle, Send } from "lucide-react";
 import {
@@ -128,6 +129,10 @@ export default function SupportInboxView({ uid, userName, userEmail, businessNam
           <p className="text-xs text-on-surface-variant">We typically reply within a few hours</p>
         </div>
       </div>
+
+      {!embedded && (
+        <SupportPhones className="border-b border-outline-variant/30 px-4 py-2 text-sm text-primary" />
+      )}
 
       {/* Messages */}
       <div ref={listRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-3">

@@ -1,3 +1,4 @@
+import SupportPhones from "../../components/shared/support-phones";
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ICONS } from '../constants';
@@ -295,15 +296,7 @@ export default function AboutView({ user, userName, userEmail, onNavigate, onReq
                   </div>
                   <div>
                     <div className="text-xs font-black uppercase tracking-widest text-white/60 mb-0.5">{t('aboutContactPhoneLabel')}</div>
-                    <a href="tel:+918658032751" className="font-bold hover:underline">
-                      +91 86580 32751
-                    </a>
-                    <a
-                      href="tel:+918658032751"
-                      className="mt-1 inline-flex text-xs font-black uppercase tracking-widest text-white/80 hover:text-white"
-                    >
-                      {t('aboutContactCallLabel')}
-                    </a>
+                    <SupportPhones primary={t('supportPrimary')} secondary={t('supportSecondary')} className="flex-col" />
                   </div>
                 </div>
                 <div className="flex items-center gap-3 text-white">
