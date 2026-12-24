@@ -104,3 +104,15 @@
 
 .fs-spin { animation: fs-spin 0.9s linear infinite; }
 @keyframes fs-spin { to { transform: rotate(360deg); } }
+
+/* Daily sessions, attendance by date */
+.fs-map { height: 340px; border-radius: 10px; border: 1px solid var(--surface-border); z-index: 0; }
+.fs-map-line { stroke: var(--primary); stroke-width: 4; }
+.fs-pin { display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 2px solid #fff; background: var(--primary); color: #fff; font-size: 0.75rem; font-weight: 700; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.4); }
+.fs-pin--start { background: var(--success); }
+.fs-pin--end { background: var(--danger); }
+.fs-month { display: flex; align-items: center; justify-content: center; gap: 0.75rem; }
+.fs-att-list { list-style: none; margin: 0.6rem 0 0; padding: 0; }
+.fs-att-list > li { padding: 0.55rem 0; border-top: 1px solid var(--surface-border); }
+.fs-stops { margin: 0.2rem 0 0.4rem; padding-left: 1rem; list-style: none; color: var(--text-primary); }
+.fs-stops span { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }

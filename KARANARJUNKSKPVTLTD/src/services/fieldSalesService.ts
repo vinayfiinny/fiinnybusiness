@@ -10,7 +10,7 @@
 // Date keys are IST calendar days ('YYYY-MM-DD'): a rep in India working past
 // UTC midnight must still land on the same day.
 import {
-    addDoc, arrayUnion, doc, increment, onSnapshot, query, serverTimestamp,
+    addDoc, arrayUnion, doc, increment, onSnapshot, query, serverTimestamp, setDoc,
     updateDoc, where, writeBatch, type Firestore, type QueryConstraint, type Timestamp,
     type Unsubscribe, getDocs, collection,
 } from 'firebase/firestore';
@@ -36,6 +36,7 @@ export interface TrackPoint {
     lat: number;
     lng: number;
     at: number; // epoch ms
+    accuracy?: number | null; // metres; absent on points recorded before Dec 2026
 }
 
 export interface DaySession {
@@ -45,8 +46,11 @@ export interface DaySession {
     dateKey: string;
     status: 'open' | 'closed';
     startedAt: Timestamp | null;
+    /** Phone clock at the tap. The server time is the upload time when offline. */
+    startedAtMs?: number | null;
     startLocation: GeoFix | null;
     endedAt?: Timestamp | null;
+    endedAtMs?: number | null;
     endLocation?: GeoFix | null;
     trackPoints?: TrackPoint[];
     distanceKm?: number | null;
@@ -55,7 +59,7 @@ export interface DaySession {
 
 export type PartyType = 'customer' | 'lead';
 
-export const VISIT_PURPOSES = ['new_pitch', 'follow_up', 'order', 'collection', 'complaint', 'other'] as const;
+export const VISIT_PURPOSES = ['new_pitch', 'follow_up', 'order', 'collection', 'complaint', 'delivery', 'stock_check', 'other'] as const;
 export type VisitPurpose = typeof VISIT_PURPOSES[number];
 
 export const LEAD_STATUSES = ['new', 'interested', 'negotiating', 'won', 'lost', 'not_interested'] as const;
@@ -70,6 +74,7 @@ export interface SalesVisit {
     partyType: PartyType;
     partyId: string | null;
     partyName: string;
+    partyArea?: string;
     purpose: VisitPurpose;
     leadStatus: LeadStatus | null;
     orderValue: number | null;
@@ -78,6 +83,8 @@ export interface SalesVisit {
     followUpDate: string | null;
     location: GeoFix | null;
     visitedAt: Timestamp | null;
+    /** Phone clock at the save. The server time is the upload time when offline. */
+    visitedAtMs?: number | null;
 }
 
 export interface SalesLead {
@@ -92,6 +99,8 @@ export interface SalesLead {
     notes: string;
     active: boolean;
     location: GeoFix | null;
+    /** The day session it was added in, when one was open. */
+    sessionId?: string | null;
     lastVisitAt?: Timestamp | null;
     createdAt: Timestamp | null;
     updatedAt?: Timestamp | null;
@@ -106,7 +115,7 @@ export interface SalesAttendance {
     salesExecutiveName: string;
     dateKey: string;
     status: AttendanceStatus;
-    note: string;
+    note?: string;
 }
 
 export const EXPENSE_CATEGORIES = ['travel', 'fuel', 'food', 'lodging', 'toll', 'mobile', 'other'] as const;
@@ -164,23 +173,58 @@ export function dateKeysBetween(from: string, to: string): string[] {
 }
 
 // ── Location ─────────────────────────────────────────────────────────────────
+export type LocationIssue = 'unsupported' | 'denied' | 'unavailable' | 'weak';
+export type LocationResult = { fix: GeoFix; issue: null } | { fix: null; issue: LocationIssue };
+
+/** A fix this close is used at once; otherwise keep listening for a better one. */
+const GOOD_ACCURACY_M = 30;
+/** A looser fix than this cannot say which shop the rep is at. */
+export const MAX_FIX_ACCURACY_M = 200;
+
 /**
- * One GPS fix from the browser, or null when location is unavailable, denied or
- * slow. Field work must never block on GPS: a visit without a fix is still a visit.
+ * The best GPS fix the browser gives within the time limit, or why there is
+ * none. Never a cached or default position.
  */
-export function getCurrentFix(timeoutMs = 12_000): Promise<GeoFix | null> {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return Promise.resolve(null);
+export function acquireFix(timeoutMs = 15_000): Promise<LocationResult> {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        return Promise.resolve({ fix: null, issue: 'unsupported' });
+    }
     return new Promise(resolve => {
-        navigator.geolocation.getCurrentPosition(
-            pos => resolve({
-                lat: pos.coords.latitude,
-                lng: pos.coords.longitude,
-                accuracy: Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null,
-            }),
-            () => resolve(null),
-            { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 60_000 },
+        let best: GeoFix | null = null;
+        let watch = 0;
+        const finish = (issue: LocationIssue) => {
+            window.clearTimeout(timer);
+            navigator.geolocation.clearWatch(watch);
+            if (best && (best.accuracy ?? 0) <= MAX_FIX_ACCURACY_M) resolve({ fix: best, issue: null });
+            else resolve({ fix: null, issue: best ? 'weak' : issue });
+        };
+        const timer = window.setTimeout(() => finish('unavailable'), timeoutMs);
+        watch = navigator.geolocation.watchPosition(
+            pos => {
+                const accuracy = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
+                if (!best || (accuracy ?? Infinity) < (best.accuracy ?? Infinity)) {
+                    best = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy };
+                }
+                if (accuracy !== null && accuracy <= GOOD_ACCURACY_M) finish('unavailable');
+            },
+            err => { if (err.code === err.PERMISSION_DENIED) finish('denied'); },
+            { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 },
         );
     });
+}
+
+/** Route points while the page is open: at least 100 m and 1 minute apart. */
+export function watchRoute(onPoint: (fix: GeoFix) => void): () => void {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return () => undefined;
+    let last: { fix: GeoFix; at: number } | null = null;
+    const id = navigator.geolocation.watchPosition(pos => {
+        const fix = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy) };
+        if (!(fix.accuracy <= MAX_TRACK_ACCURACY_M)) return;
+        if (last && (Date.now() - last.at < 60_000 || haversineKm(last.fix, fix) < 0.1)) return;
+        last = { fix, at: Date.now() };
+        onPoint(fix);
+    }, () => undefined, { enableHighAccuracy: true, maximumAge: 0 });
+    return () => navigator.geolocation.clearWatch(id);
 }
 
 export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
@@ -192,18 +236,61 @@ export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; l
     return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/** A point of a day's route. `tracked` marks automatic points, which may be noise. */
+export interface RoutePoint {
+    lat: number;
+    lng: number;
+    at?: number;
+    accuracy?: number | null;
+    tracked?: boolean;
+}
+
+/** Automatic points looser than this are ignored. */
+const MAX_TRACK_ACCURACY_M = 100;
+/** Nobody drives between shops faster than this: such a jump is a bad fix. */
+const MAX_SPEED_KMH = 160;
+/** Shorter moves cannot be told apart from GPS drift, even with a "good" fix. */
+const MIN_MOVE_KM = 0.15;
+
 /**
  * Straight-line distance along the recorded points, in time order. It
- * under-counts road distance and does not reconstruct travel between points
- * (no fix, app closed). Jumps under 30 m are GPS jitter and are dropped.
+ * under-counts road distance and does not reconstruct travel between points.
+ *
+ * GPS drifts while a phone lies still, so distance is measured from the last
+ * place the rep is known to have been, and only once they are further from it
+ * than drift can explain: 150 m, or the two fixes' combined error if larger.
+ * A slow walk still counts, because the starting place stays put until then.
+ * So a day that starts and ends at one place is 0 km, and a real round trip
+ * keeps both of its legs. Keep in step with pathDistanceKm in the mobile app.
  */
-export function pathDistanceKm(points: { lat: number; lng: number }[]): number {
+export function pathDistanceKm(points: RoutePoint[]): number {
+    const moves = countedMoves(points);
     let total = 0;
-    for (let i = 1; i < points.length; i++) {
-        const step = haversineKm(points[i - 1], points[i]);
-        if (step >= 0.03) total += step;
-    }
+    for (let i = 1; i < moves.length; i++) total += haversineKm(moves[i - 1], moves[i]);
     return Math.round(total * 10) / 10;
+}
+
+/** The points that count as real movement, starting with the first usable one. */
+function countedMoves<P extends RoutePoint>(points: P[]): P[] {
+    const kept: P[] = [];
+    for (const p of points) {
+        const accuracy = p.accuracy ?? 0;
+        if (accuracy > (p.tracked ? MAX_TRACK_ACCURACY_M : MAX_FIX_ACCURACY_M)) continue;
+        const from = kept[kept.length - 1];
+        if (!from) { kept.push(p); continue; }
+        const step = haversineKm(from, p);
+        if (step < Math.max(MIN_MOVE_KM, ((from.accuracy ?? 0) + accuracy) / 1000)) continue;
+        const hours = ((p.at ?? 0) - (from.at ?? 0)) / 3_600_000;
+        if (p.tracked && from.at && p.at && hours > 0 && step / hours > MAX_SPEED_KMH) continue;
+        kept.push(p);
+    }
+    return kept;
+}
+
+/** The line to draw: start, every visit and end, plus tracked points that are real movement. */
+export function routeLine<P extends RoutePoint>(points: P[]): P[] {
+    const moves = new Set(countedMoves(points));
+    return points.filter(p => !p.tracked || moves.has(p));
 }
 
 /** Google Maps URLs accept at most 9 waypoints between origin and destination. */
@@ -225,31 +312,56 @@ export function mapsRouteUrl(points: { lat: number; lng: number }[]): string | n
     return `https://www.google.com/maps/dir/?${params.toString()}`;
 }
 
+const tsMs = (t: Timestamp | null | undefined) => (t ? t.toMillis() : 0);
+
+/** When the rep did it (phone clock), or the server time on older records. */
+export const visitMs = (v: SalesVisit): number => v.visitedAtMs ?? tsMs(v.visitedAt);
+export const sessionStartMs = (s: DaySession): number => s.startedAtMs ?? tsMs(s.startedAt);
+export const sessionEndMs = (s: DaySession): number => s.endedAtMs ?? tsMs(s.endedAt);
+
+/** A session's visits in the order they were made. */
+export function sessionStops(session: DaySession, visits: SalesVisit[]): SalesVisit[] {
+    return visits.filter(v => v.sessionId === session.id).sort((a, b) => visitMs(a) - visitMs(b));
+}
+
 /**
  * Points of a day in time order: start, tracked points and visits, end.
  *
- * logVisit stores a visit's fix twice: on the visit (server clock) and as a
- * route point (phone clock). Only the route point is used here, because with a
- * wrong phone clock the two copies would sort apart and the same leg would be
- * counted again. Start and end stay first and last for the same reason.
+ * logVisit stores a visit's fix twice: on the visit and as a route point
+ * (phone clock). Only the route point is used here, because on older visits
+ * (server clock) a wrong phone clock would sort the two copies apart and count
+ * the same leg again. Start and end stay first and last for the same reason.
  */
-export function sessionPath(session: DaySession, visits: SalesVisit[]): { lat: number; lng: number; at: number }[] {
-    type Point = { lat: number; lng: number; at: number };
-    const ms = (t: Timestamp | null | undefined) => (t ? t.toMillis() : 0);
+export function sessionPath(session: DaySession, visits: SalesVisit[]): (RoutePoint & { at: number })[] {
     const spot = (p: { lat: number; lng: number }) => `${p.lat},${p.lng}`;
-    const route: Point[] = [...(session.trackPoints ?? [])];
-    const tracked = new Set(route.map(spot));
-    for (const v of visits) {
-        if (v.location && v.sessionId === session.id && !tracked.has(spot(v.location))) {
-            route.push({ ...v.location, at: ms(v.visitedAt) });
-        }
+    const located = visits.filter(v => v.location && v.sessionId === session.id);
+    const visited = new Map(located.map(v => [spot(v.location!), v.location!]));
+    const route: (RoutePoint & { at: number })[] = (session.trackPoints ?? []).map(p => {
+        const visit = visited.get(spot(p));
+        return visit
+            ? { lat: p.lat, lng: p.lng, at: p.at, accuracy: visit.accuracy }
+            : { lat: p.lat, lng: p.lng, at: p.at, accuracy: p.accuracy ?? null, tracked: true };
+    });
+    const recorded = new Set(route.map(spot));
+    for (const v of located) {
+        if (!recorded.has(spot(v.location!))) route.push({ ...v.location!, at: visitMs(v) });
     }
     route.sort((a, b) => a.at - b.at);
     return [
-        ...(session.startLocation ? [{ ...session.startLocation, at: ms(session.startedAt) }] : []),
+        ...(session.startLocation ? [{ ...session.startLocation, at: sessionStartMs(session) }] : []),
         ...route,
-        ...(session.endLocation ? [{ ...session.endLocation, at: ms(session.endedAt) || Number.MAX_SAFE_INTEGER }] : []),
+        ...(session.endLocation ? [{ ...session.endLocation, at: sessionEndMs(session) || Number.MAX_SAFE_INTEGER }] : []),
     ];
+}
+
+/**
+ * Distance of a session, worked out from its points. This also gives a running
+ * figure for an open day and corrects days saved before drift was filtered.
+ * The stored value is used only when there are no points to measure.
+ */
+export function sessionDistanceKm(session: DaySession, visits: SalesVisit[]): number | null {
+    const path = sessionPath(session, visits);
+    return path.length > 1 ? pathDistanceKm(path) : session.distanceKm ?? null;
 }
 
 // ── Subscriptions ────────────────────────────────────────────────────────────
@@ -353,8 +465,26 @@ export interface Actor {
     name: string;
 }
 
-/** Start the day: opens a session and marks the day present, in one batch. */
-export async function startDay(db: Firestore, tenantId: string, me: Actor, fix: GeoFix | null): Promise<string> {
+/**
+ * Wait for a write, but not forever. Firestore applies it locally at once and
+ * uploads it when it can; offline, its promise stays pending until then and
+ * would leave the form spinning. A refused write still throws.
+ */
+function settle(write: Promise<unknown>, ms = 8000): Promise<void> {
+    return Promise.race([
+        write.then(() => undefined),
+        new Promise<void>(resolve => { setTimeout(resolve, ms); }),
+    ]);
+}
+
+/**
+ * Start the day: opens a session and marks the day present, in one batch.
+ * `marked` is today's attendance so far: a half day stays a half day when the
+ * rep starts again, instead of being reset to present.
+ */
+export async function startDay(
+    db: Firestore, tenantId: string, me: Actor, fix: GeoFix, marked: AttendanceStatus | null = null,
+): Promise<string> {
     const dateKey = istDateKey();
     const batch = writeBatch(db);
     const sessionRef = doc(getTenantCollection(db, tenantId, FS_COLLECTIONS.sessions));
@@ -365,27 +495,29 @@ export async function startDay(db: Firestore, tenantId: string, me: Actor, fix: 
         monthKey: dateKey.slice(0, 7),
         status: 'open',
         startedAt: serverTimestamp(),
+        startedAtMs: Date.now(),
         startLocation: fix,
         trackPoints: [],
         visitCount: 0,
         distanceKm: null,
     });
-    batch.set(getTenantDoc(db, tenantId, FS_COLLECTIONS.attendance, `${me.uid}_${dateKey}`), {
-        salesExecutiveId: me.uid,
-        salesExecutiveName: me.name,
-        dateKey,
-        monthKey: dateKey.slice(0, 7),
-        status: 'present',
-        note: '',
-        updatedAt: serverTimestamp(),
-    }, { merge: true });
-    await batch.commit();
+    if (marked !== 'present' && marked !== 'half_day') {
+        batch.set(getTenantDoc(db, tenantId, FS_COLLECTIONS.attendance, `${me.uid}_${dateKey}`), {
+            salesExecutiveId: me.uid,
+            salesExecutiveName: me.name,
+            dateKey,
+            monthKey: dateKey.slice(0, 7),
+            status: 'present',
+            updatedAt: serverTimestamp(),
+        }, { merge: true });
+    }
+    await settle(batch.commit());
     return sessionRef.id;
 }
 
 /** Record one route point on an open day (best effort, while the page is open). */
 export async function addTrackPoint(db: Firestore, tenantId: string, sessionId: string, fix: GeoFix): Promise<void> {
-    const point: TrackPoint = { lat: fix.lat, lng: fix.lng, at: Date.now() };
+    const point: TrackPoint = { lat: fix.lat, lng: fix.lng, at: Date.now(), accuracy: fix.accuracy };
     await updateDoc(getTenantDoc(db, tenantId, FS_COLLECTIONS.sessions, sessionId), {
         trackPoints: arrayUnion(point),
     });
@@ -415,14 +547,15 @@ export async function closeForgottenDay(
 export async function endDay(
     db: Firestore, tenantId: string, session: DaySession, visits: SalesVisit[], fix: GeoFix | null,
 ): Promise<number> {
-    const path = sessionPath({ ...session, endLocation: fix, endedAt: null }, visits);
-    const distanceKm = pathDistanceKm(path);
-    await updateDoc(getTenantDoc(db, tenantId, FS_COLLECTIONS.sessions, session.id), {
+    const endedAtMs = Date.now();
+    const distanceKm = pathDistanceKm(sessionPath({ ...session, endLocation: fix, endedAtMs }, visits));
+    await settle(updateDoc(getTenantDoc(db, tenantId, FS_COLLECTIONS.sessions, session.id), {
         status: 'closed',
         endedAt: serverTimestamp(),
+        endedAtMs,
         endLocation: fix,
         distanceKm,
-    });
+    }));
     return distanceKm;
 }
 
@@ -430,6 +563,7 @@ export interface VisitInput {
     partyType: PartyType;
     partyId: string | null;
     partyName: string;
+    partyArea: string;
     purpose: VisitPurpose;
     leadStatus: LeadStatus | null;
     orderValue: number | null;
@@ -440,39 +574,51 @@ export interface VisitInput {
 
 /**
  * Log a visit. One batch: the visit, the open day's visit count and route
- * point, and, for a lead, its new status.
+ * point, and, for a lead, its new status. `store` is a shop first entered
+ * during this visit: it is saved as the rep's lead at the same location.
+ * `placeLead` also gives an existing lead with no location this one.
  */
 export async function logVisit(
     db: Firestore, tenantId: string, me: Actor, session: DaySession | null, input: VisitInput, fix: GeoFix | null,
+    { store = null, placeLead = false }: { store?: LeadInput | null; placeLead?: boolean } = {},
 ): Promise<void> {
     const batch = writeBatch(db);
+    const now = Date.now();
+    const dateKey = istDateKey(new Date(now));
     const visitRef = doc(getTenantCollection(db, tenantId, FS_COLLECTIONS.visits));
+    const storeRef = store ? doc(getTenantCollection(db, tenantId, FS_COLLECTIONS.leads)) : null;
     batch.set(visitRef, {
         salesExecutiveId: me.uid,
         salesExecutiveName: me.name,
         sessionId: session?.id ?? null,
-        dateKey: istDateKey(),
-        monthKey: istDateKey().slice(0, 7),
+        dateKey,
+        monthKey: dateKey.slice(0, 7),
         ...input,
+        partyId: storeRef?.id ?? input.partyId,
         partyName: input.partyName.trim(),
+        partyArea: input.partyArea.trim(),
         notes: input.notes.trim(),
         location: fix,
         visitedAt: serverTimestamp(),
+        visitedAtMs: now,
     });
     if (session && session.status === 'open') {
         batch.update(getTenantDoc(db, tenantId, FS_COLLECTIONS.sessions, session.id), {
             visitCount: increment(1),
-            ...(fix ? { trackPoints: arrayUnion({ lat: fix.lat, lng: fix.lng, at: Date.now() }) } : {}),
+            ...(fix ? { trackPoints: arrayUnion({ lat: fix.lat, lng: fix.lng, at: now, accuracy: fix.accuracy }) } : {}),
         });
     }
-    if (input.partyType === 'lead' && input.partyId) {
+    if (store && storeRef) {
+        batch.set(storeRef, { ...leadDoc(me, store, fix, session), lastVisitAt: serverTimestamp() });
+    } else if (input.partyType === 'lead' && input.partyId) {
         batch.update(getTenantDoc(db, tenantId, FS_COLLECTIONS.leads, input.partyId), {
             ...(input.leadStatus ? { status: input.leadStatus } : {}),
+            ...(placeLead && fix ? { location: fix } : {}),
             lastVisitAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
         });
     }
-    await batch.commit();
+    await settle(batch.commit());
 }
 
 export interface LeadInput {
@@ -484,18 +630,23 @@ export interface LeadInput {
     notes: string;
 }
 
-export async function createLead(
-    db: Firestore, tenantId: string, owner: Actor, input: LeadInput, fix: GeoFix | null,
-): Promise<void> {
-    await addDoc(getTenantCollection(db, tenantId, FS_COLLECTIONS.leads), {
+function leadDoc(owner: Actor, input: LeadInput, fix: GeoFix | null, session: DaySession | null) {
+    return {
         salesExecutiveId: owner.uid,
         salesExecutiveName: owner.name,
         ...trimLead(input),
         active: true,
         location: fix,
+        sessionId: session?.id ?? null,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-    });
+    };
+}
+
+export async function createLead(
+    db: Firestore, tenantId: string, owner: Actor, input: LeadInput, fix: GeoFix | null, session: DaySession | null = null,
+): Promise<void> {
+    await settle(addDoc(getTenantCollection(db, tenantId, FS_COLLECTIONS.leads), leadDoc(owner, input, fix, session)));
 }
 
 export async function updateLead(
@@ -527,21 +678,22 @@ function trimLead(input: LeadInput): LeadInput {
     };
 }
 
-/** Mark (or correct) one day's attendance. Doc id is `${uid}_${dateKey}`. */
+/**
+ * Mark (or correct) one day's attendance, today or later on. Doc id is
+ * `${uid}_${dateKey}`, so a correction replaces the status every view reads.
+ */
 export async function markAttendance(
-    db: Firestore, tenantId: string, rep: Actor, dateKey: string, status: AttendanceStatus, note = '',
+    db: Firestore, tenantId: string, rep: Actor, dateKey: string, status: AttendanceStatus, editorUid: string,
 ): Promise<void> {
-    const batch = writeBatch(db);
-    batch.set(getTenantDoc(db, tenantId, FS_COLLECTIONS.attendance, `${rep.uid}_${dateKey}`), {
+    await settle(setDoc(getTenantDoc(db, tenantId, FS_COLLECTIONS.attendance, `${rep.uid}_${dateKey}`), {
         salesExecutiveId: rep.uid,
         salesExecutiveName: rep.name,
         dateKey,
         monthKey: dateKey.slice(0, 7),
         status,
-        note: note.trim(),
+        updatedBy: editorUid,
         updatedAt: serverTimestamp(),
-    }, { merge: true });
-    await batch.commit();
+    }, { merge: true }));
 }
 
 export interface ExpenseInput {
@@ -552,7 +704,7 @@ export interface ExpenseInput {
 }
 
 export async function fileExpense(db: Firestore, tenantId: string, me: Actor, input: ExpenseInput): Promise<void> {
-    await addDoc(getTenantCollection(db, tenantId, FS_COLLECTIONS.expenses), {
+    await settle(addDoc(getTenantCollection(db, tenantId, FS_COLLECTIONS.expenses), {
         salesExecutiveId: me.uid,
         salesExecutiveName: me.name,
         ...input,
@@ -560,7 +712,7 @@ export async function fileExpense(db: Firestore, tenantId: string, me: Actor, in
         note: input.note.trim(),
         status: 'pending',
         createdAt: serverTimestamp(),
-    });
+    }));
 }
 
 /** Manager: approve or reject a claim. */
@@ -594,9 +746,16 @@ export function downloadCsv(filename: string, header: string[], rows: (string | 
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function fmtTime(t: Timestamp | null | undefined): string {
-    if (!t) return '—';
-    return t.toDate().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+/** IST clock time of an epoch-ms value; a dash when unknown (0). */
+export function fmtTime(ms: number): string {
+    if (!ms) return '—';
+    return new Date(ms).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+}
+
+/** Last day of the month 'YYYY-MM'. */
+export function monthEnd(month: string): string {
+    const [y, m] = month.split('-').map(Number);
+    return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 }
 
 export function fmtDateKey(key: string): string {

@@ -1,11 +1,15 @@
 import { resolveSalesBill } from '../utils/salesReport';
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Target, ReceiptText, Wallet, ChevronLeft, ChevronRight, Trophy, Loader2, TrendingUp } from 'lucide-react';
-import { doc, getDoc, getDocs } from 'firebase/firestore';
+import { doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { getTenantCollection } from '../utils/tenantPath';
+import { useSalesTargets } from '../hooks/useSalesTargets';
+import { NO_TARGET } from '../utils/salesTargets';
+import { FS_COLLECTIONS, monthEnd } from '../services/fieldSalesService';
 import { fmtINR } from '../utils/gstCalculator';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -150,40 +154,21 @@ function TargetCard({
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function SalesTargetsPage() {
-  const { currentUser, tenantId } = useAuth();
+  const { t } = useTranslation();
+  const { currentUser, tenantId, userRole } = useAuth();
+  const ownVisitsOnly = userRole === 'sales';
   const navigate = useNavigate();
   const [selectedMonth, setSelectedMonth] = useState(toYM(new Date()));
 
-  const [invoiceTarget, setInvoiceTarget] = useState(0);
-  const [paymentTarget, setPaymentTarget] = useState(0);
   const [invoiceAchieved, setInvoiceAchieved] = useState(0);
   const [paymentAchieved, setPaymentAchieved] = useState(0);
-  const [loadingTargets, setLoadingTargets] = useState(false);
   const [loadingAchieved, setLoadingAchieved] = useState(false);
 
   const userId = currentUser?.uid ?? '';
 
-  // ── Fetch target for the selected month ──────────────────────────────────
-  useEffect(() => {
-    if (!tenantId || !userId) return;
-    let cancelled = false;
-    setLoadingTargets(true);
-    setInvoiceTarget(0);
-    setPaymentTarget(0);
-    (async () => {
-      try {
-        const docRef = doc(db, 'tenants', tenantId, 'salesTargets', `${userId}_${selectedMonth}`);
-        const snap = await getDoc(docRef);
-        if (!cancelled && snap.exists()) {
-          const d = snap.data();
-          setInvoiceTarget(Number(d.invoiceTarget ?? 0));
-          setPaymentTarget(Number(d.paymentTarget ?? 0));
-        }
-      } catch (e) { console.error(e); }
-      finally { if (!cancelled) setLoadingTargets(false); }
-    })();
-    return () => { cancelled = true; };
-  }, [tenantId, userId, selectedMonth]);
+  // ── Live target for the selected month (an admin's edit shows at once) ─────
+  const { targets, loading: loadingTargets } = useSalesTargets(tenantId, selectedMonth);
+  const { invoice: invoiceTarget, payment: paymentTarget, carriedFrom } = targets[userId] ?? NO_TARGET;
 
   // ── Fetch achievements for the selected month ─────────────────────────────
   useEffect(() => {
@@ -225,31 +210,40 @@ export default function SalesTargetsPage() {
             invTotal += bill.netSales;
           }
         });
+        // Shown at once, so trouble reading payments cannot blank it.
+        if (!cancelled) setInvoiceAchieved(invTotal);
 
         // Fetch payments only for the sales user's scoped retailers (tenant-scoped, no collectionGroup).
-        const scopedIds = Array.from(scopedRetailerIds);
-        const pmtSnaps = await Promise.all(
-          scopedIds.map(rId => getDocs(getTenantCollection(db, tenantId, 'retailers', rId, 'payments')))
-        );
+        // The rules let only admins and analysts read these. A rep sees what they
+        // collected on their own visits instead, as in the mobile app.
         let pmtTotal = 0;
-        pmtSnaps.forEach((snap, idx) => {
-          snap.docs.forEach(pdoc => {
-            const pmtDate: string = pdoc.data().paymentDate || '';
-            if (pmtDate.startsWith(selectedMonth)) {
-              pmtTotal += Number(pdoc.data().amount ?? 0);
-            }
+        if (ownVisitsOnly) {
+          const visits = await getDocs(query(
+            getTenantCollection(db, tenantId, FS_COLLECTIONS.visits),
+            where('salesExecutiveId', '==', userId),
+            where('dateKey', '>=', `${selectedMonth}-01`),
+            where('dateKey', '<=', monthEnd(selectedMonth)),
+          ));
+          visits.docs.forEach(v => { pmtTotal += Number(v.data().collectedAmount ?? 0); });
+        } else {
+          const pmtSnaps = await Promise.all(
+            Array.from(scopedRetailerIds).map(rId => getDocs(getTenantCollection(db, tenantId, 'retailers', rId, 'payments')))
+          );
+          pmtSnaps.forEach(snap => {
+            snap.docs.forEach(pdoc => {
+              const pmtDate: string = pdoc.data().paymentDate || '';
+              if (pmtDate.startsWith(selectedMonth)) {
+                pmtTotal += Number(pdoc.data().amount ?? 0);
+              }
+            });
           });
-        });
-
-        if (!cancelled) {
-          setInvoiceAchieved(invTotal);
-          setPaymentAchieved(pmtTotal);
         }
+        if (!cancelled) setPaymentAchieved(pmtTotal);
       } catch (e) { console.error(e); }
       finally { if (!cancelled) setLoadingAchieved(false); }
     })();
     return () => { cancelled = true; };
-  }, [tenantId, userId, selectedMonth]);
+  }, [tenantId, userId, selectedMonth, ownVisitsOnly]);
 
   const canGoNext = selectedMonth < toYM(new Date());
 
@@ -292,6 +286,10 @@ export default function SalesTargetsPage() {
           ><ChevronRight size={18} /></button>
         </div>
 
+        {carriedFrom && (
+          <p className="text-center mb-4">{t('fieldSales.targetCarried', { month: fmtMonth(carriedFrom) })}</p>
+        )}
+
         {/* Cards */}
         <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap', justifyContent: 'center' }}>
           <TargetCard
@@ -309,6 +307,8 @@ export default function SalesTargetsPage() {
             loading={loadingTargets || loadingAchieved}
           />
         </div>
+
+        {ownVisitsOnly && <p className="text-center mt-4">{t('fieldSales.paymentFromVisits')}</p>}
 
         {/* Motivational footer */}
         <div style={{ textAlign: 'center', marginTop: '2rem', color: 'var(--text-tertiary)', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}>

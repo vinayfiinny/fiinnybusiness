@@ -1207,7 +1207,7 @@
       "leads": "Leads",
       "attendance": "Attendance",
       "expenses": "Expenses",
-      "history": "History"
+      "history": "Daily sessions"
     },
     "today": {
       "start": "Start day",
@@ -1216,14 +1216,14 @@
       "forgotten": "Your day on {{date}} was not ended.",
       "closeForgotten": "Close that day",
       "forgottenClosed": "{{date}} closed.",
-      "startedNoGps": "Day started, but location was not available. Allow location for route tracking.",
       "confirmEnd": "End your working day now?",
       "ended": "Day ended · {{km}} km travelled",
       "inProgress": "Day in progress since {{time}}",
       "closed": "Day closed · {{start}} – {{end}} · {{km}} km",
       "notStarted": "Day not started yet",
       "visits": "Today's visits",
-      "noVisits": "No visits logged today."
+      "noVisits": "No visits logged today.",
+      "notStartedNoGps": "Day not started."
     },
     "kpi": {
       "visitsToday": "Visits today",
@@ -1254,14 +1254,19 @@
     },
     "partyType": {
       "customer": "Customer",
-      "lead": "Lead"
+      "lead": "Lead",
+      "store": "New store"
     },
+    "targetCarried": "Carried forward from {{month}} until a new target is set.",
+    "paymentFromVisits": "Payments shown are what you collected on your visits. Your admin also sees payments made directly to the office.",
     "purpose": {
       "new_pitch": "New pitch",
       "follow_up": "Follow-up",
       "order": "Order booking",
       "collection": "Payment collection",
       "complaint": "Complaint / service",
+      "delivery": "Product delivery",
+      "stock_check": "Stock check",
       "other": "Other"
     },
     "leadStatus": {
@@ -1288,13 +1293,16 @@
     },
     "attendance": {
       "title": "This month",
-      "hint": "Starting your day marks you present. Use this to record leave or a half day.",
+      "hint": "Starting your day marks you present. You can correct any date here later.",
       "unmarked": "Not marked",
       "present": "Present",
       "half_day": "Half day",
       "leave": "Leave",
       "week_off": "Week off",
-      "holiday": "Holiday"
+      "holiday": "Holiday",
+      "prevMonth": "Previous month",
+      "nextMonth": "Next month",
+      "counts": "Present {{present}} · Half day {{half}} · Leave {{leave}}"
     },
     "expenses": {
       "add": "New expense claim",
@@ -1320,7 +1328,7 @@
       "other": "Other"
     },
     "history": {
-      "title": "Last 30 days",
+      "title": "Daily sessions, last 30 days",
       "empty": "No working days yet.",
       "open": "In progress",
       "visits": "{{count}} visits",
@@ -1354,7 +1362,7 @@
       "rejectReason": "Reason for rejecting (optional)",
       "tabs": {
         "overview": "Overview",
-        "days": "Day routes",
+        "days": "Daily sessions",
         "visits": "Visits",
         "leads": "Leads",
         "expenses": "Expenses",
@@ -1386,6 +1394,38 @@
     "errors": {
       "saveFailed": "Could not save. Check your connection and try again.",
       "loadFailed": "Could not load sales data. You may not have access, or you are offline."
+    },
+    "location": {
+      "fetch": "Fetch location",
+      "refetch": "Fetch again",
+      "fetching": "Getting location…",
+      "label": "Shop location",
+      "captured": "{{lat}}, {{lng}} (within {{accuracy}} m)",
+      "view": "View on map",
+      "saveWithout": "Location is not available. Save without location?",
+      "denied": "Location permission is off. Allow location for this site and try again.",
+      "unavailable": "Could not get your location. Turn on GPS, move outdoors and try again.",
+      "weak": "The GPS signal is too weak. Turn on precise location, move outdoors and try again.",
+      "unsupported": "This device cannot give a location."
+    },
+    "target": {
+      "title": "Target",
+      "invoice": "Invoice target this month",
+      "payment": "Payment target this month",
+      "invoiceShort": "Invoice",
+      "paymentShort": "Payment"
+    },
+    "session": {
+      "start": "Started",
+      "end": "Ended",
+      "stores": "{{count}} stores",
+      "noStops": "No stores visited.",
+      "noSession": "Visits outside a session",
+      "storesAdded": "Stores added in this session",
+      "details": "Details",
+      "hide": "Hide",
+      "noMap": "No GPS points in this session.",
+      "hint": "Distance is a straight-line estimate along the recorded points. GPS drift under 150 m is ignored."
     }
   }
 }

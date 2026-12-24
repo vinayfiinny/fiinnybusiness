@@ -1,7 +1,7 @@
 import { resolveSalesBill } from '../utils/salesReport';
 import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { getDocs, getDoc, doc, query, where, collection } from 'firebase/firestore';
+import { getDocs, query, where, collection } from 'firebase/firestore';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
   ResponsiveContainer, ReferenceLine,
@@ -14,6 +14,8 @@ import {
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { getTenantCollection } from '../utils/tenantPath';
+import { useSalesTargets } from '../hooks/useSalesTargets';
+import { NO_TARGET } from '../utils/salesTargets';
 import { fmtINR } from '../utils/gstCalculator';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -241,8 +243,15 @@ function ExecCard({ exec }: { exec: ExecStat }) {
 export default function TeamPerformancePage() {
   const { tenantId, userRole } = useAuth();
   const [selectedMonth, setSelectedMonth] = useState(toYM(new Date()));
-  const [loading, setLoading] = useState(false);
-  const [execStats, setExecStats] = useState<ExecStat[]>([]);
+  const [loadingAchieved, setLoading] = useState(false);
+  const [achieved, setExecStats] = useState<ExecStat[]>([]);
+  // Targets are live and joined here, so an edit on the Sales Target page shows
+  // without reloading every order and payment.
+  const { targets, loading: loadingTargets } = useSalesTargets(tenantId, selectedMonth);
+  const execStats = useMemo(() => (loadingTargets ? [] : achieved.map(e => {
+    const { invoice, payment } = targets[e.userId] ?? NO_TARGET;
+    return { ...e, invoiceTarget: invoice, paymentTarget: payment };
+  })), [achieved, targets, loadingTargets]);
 
   const canGoNext = selectedMonth < toYM(new Date());
 
@@ -286,19 +295,7 @@ export default function TeamPerformancePage() {
           execScopeMap[u.id] = scope;
         }
 
-        // 4. Fetch targets for all execs
-        const targetMap: Record<string, { invoiceTarget: number; paymentTarget: number }> = {};
-        await Promise.all(salesUsers.map(async (u: any) => {
-          const snap = await getDoc(doc(db, 'tenants', tenantId, 'salesTargets', `${u.id}_${selectedMonth}`));
-          if (snap.exists()) {
-            const d = snap.data();
-            targetMap[u.id] = { invoiceTarget: Number(d.invoiceTarget ?? 0), paymentTarget: Number(d.paymentTarget ?? 0) };
-          } else {
-            targetMap[u.id] = { invoiceTarget: 0, paymentTarget: 0 };
-          }
-        }));
-
-        // 5. Fetch all salesOrders for the month and bucket by retailerId
+        // 4. Fetch all salesOrders for the month and bucket by retailerId
         const soSnap = await getDocs(getTenantCollection(db, tenantId, 'salesOrders'));
         const retailerInvoiced: Record<string, number> = {};
         soSnap.docs.forEach(d => {
@@ -312,7 +309,7 @@ export default function TeamPerformancePage() {
           }
         });
 
-        // 6. Fetch payments per-retailer (tenant-scoped, no collectionGroup).
+        // 5. Fetch payments per-retailer (tenant-scoped, no collectionGroup).
         const allRetailerIds: string[] = allRetailers.map((r: any) => r.id);
         const pmtSnaps = await Promise.all(
           allRetailerIds.map((rId: string) =>
@@ -330,7 +327,7 @@ export default function TeamPerformancePage() {
           });
         });
 
-        // 7. Build exec stats
+        // 6. Build exec stats
         const stats: ExecStat[] = salesUsers.map((u: any) => {
           const scope = execScopeMap[u.id];
           const scopedRetailers: RetailerStat[] = allRetailers
@@ -352,8 +349,8 @@ export default function TeamPerformancePage() {
             name: u.name || '',
             email: u.email || '',
             districts: u.assignedDistricts ?? [],
-            invoiceTarget: targetMap[u.id]?.invoiceTarget ?? 0,
-            paymentTarget: targetMap[u.id]?.paymentTarget ?? 0,
+            invoiceTarget: 0,
+            paymentTarget: 0,
             invoiceAchieved,
             paymentAchieved,
             retailers: scopedRetailers,
@@ -370,6 +367,8 @@ export default function TeamPerformancePage() {
 
     return () => { cancelled = true; };
   }, [tenantId, selectedMonth]);
+
+  const loading = loadingAchieved || loadingTargets;
 
   // ── Aggregates ──────────────────────────────────────────────────────────────
   const agg = useMemo(() => {

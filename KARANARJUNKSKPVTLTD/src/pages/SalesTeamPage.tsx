@@ -4,7 +4,7 @@
 // feature group (see utils/subscriptionCatalog.ts).
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Download, Navigation, X, Loader2 } from 'lucide-react';
+import { Check, Download, X, Loader2 } from 'lucide-react';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -13,12 +13,15 @@ import { useLiveQuery } from '../hooks/useLiveQuery';
 import { fmtINR } from '../utils/gstCalculator';
 import {
     ATTENDANCE_STATUSES, FS_COLLECTIONS, dateKeysBetween, downloadCsv, fetchReps, fmtDateKey, fmtTime,
-    istDateKey, istDaysAgo, istMonthStart, mapsRouteUrl, markAttendance, reassignLead, reviewExpense,
-    sessionPath, subscribeTeam, subscribeTeamLeads,
+    istDateKey, istDaysAgo, istMonthStart, markAttendance, reassignLead, reviewExpense,
+    sessionDistanceKm, sessionEndMs, sessionStartMs, subscribeTeam, subscribeTeamLeads, visitMs,
     type AttendanceStatus, type DaySession, type Rep, type SalesAttendance, type SalesExpense,
     type SalesLead, type SalesVisit,
 } from '../services/fieldSalesService';
-import { VisitList } from './FieldSalesPage';
+import { useSalesTargets } from '../hooks/useSalesTargets';
+import { NO_TARGET } from '../utils/salesTargets';
+import { DailySessions, SessionStops } from '../components/fieldSales/DailySessions';
+import { AttendanceSelect, VisitList } from './FieldSalesPage';
 import './FieldSales.css';
 
 const TABS = ['overview', 'days', 'visits', 'leads', 'expenses', 'attendance'] as const;
@@ -68,6 +71,9 @@ export default function SalesTeamPage() {
     const attendance = useLiveQuery<SalesAttendance>(sub<SalesAttendance>(FS_COLLECTIONS.attendance), [tenantId, from, to, rep]);
     const leads = useLiveQuery<SalesLead>((ok, fail) => (tenantId ? subscribeTeamLeads(db, tenantId, rep, ok, fail) : null), [tenantId, rep]);
 
+    // Targets of the month the period ends in, live from the Sales Target page.
+    const { targets } = useSalesTargets(tenantId, to.slice(0, 7));
+
     const me = { uid: currentUser?.uid ?? '', name: userName || currentUser?.email || '' };
     const fail = (e: unknown) => { console.error('[SalesTeam]', e); showToast(t('fieldSales.errors.saveFailed'), 'error'); };
     const loadError = repsError || sessions.error || visits.error || expenses.error || attendance.error || leads.error;
@@ -89,38 +95,43 @@ export default function SalesTeamPage() {
         const s = sessions.rows.filter(x => x.salesExecutiveId === r.uid);
         const v = visits.rows.filter(x => x.salesExecutiveId === r.uid);
         const e = expenses.rows.filter(x => x.salesExecutiveId === r.uid);
+        const a = attendance.rows.filter(x => x.salesExecutiveId === r.uid);
         const open = s.find(x => x.dateKey === today && x.status === 'open');
         return {
             ...r,
             open: !!open,
             days: new Set(s.map(x => x.dateKey)).size,
+            present: a.filter(x => x.status === 'present').length,
+            halfDays: a.filter(x => x.status === 'half_day').length,
+            leave: a.filter(x => x.status === 'leave').length,
+            target: targets[r.uid] ?? NO_TARGET,
             visits: v.length,
             customers: new Set(v.filter(x => x.partyType === 'customer').map(x => x.partyId)).size,
-            km: Math.round(s.reduce((a, x) => a + (x.distanceKm ?? 0), 0) * 10) / 10,
+            km: Math.round(s.reduce((sum, x) => sum + (sessionDistanceKm(x, visits.rows) ?? 0), 0) * 10) / 10,
             orders: v.reduce((a, x) => a + (x.orderValue ?? 0), 0),
             collected: v.reduce((a, x) => a + (x.collectedAmount ?? 0), 0),
             leads: leads.rows.filter(x => x.salesExecutiveId === r.uid && x.active).length,
             claimed: e.reduce((a, x) => a + x.amount, 0),
             pending: e.filter(x => x.status === 'pending').reduce((a, x) => a + x.amount, 0),
         };
-    }), [shownReps, sessions.rows, visits.rows, expenses.rows, leads.rows, today]);
+    }), [shownReps, sessions.rows, visits.rows, expenses.rows, attendance.rows, leads.rows, targets, today]);
 
     const rangeLabel = `${from}_${to}`;
     const exportCsv = () => {
         switch (tab as Tab) {
             case 'overview':
                 return downloadCsv(`sales-team_${rangeLabel}.csv`,
-                    ['Rep', 'Days worked', 'Visits', 'Customers visited', 'Distance km', 'Orders', 'Collected', 'Active leads', 'Expenses claimed', 'Expenses pending'],
-                    summary.map(r => [r.name, r.days, r.visits, r.customers, r.km, r.orders, r.collected, r.leads, r.claimed, r.pending]));
+                    ['Rep', 'Days worked', 'Present', 'Half days', 'Leave', 'Visits', 'Customers visited', 'Distance km', 'Orders', 'Collected', 'Active leads', 'Expenses claimed', 'Expenses pending', 'Invoice target', 'Payment target'],
+                    summary.map(r => [r.name, r.days, r.present, r.halfDays, r.leave, r.visits, r.customers, r.km, r.orders, r.collected, r.leads, r.claimed, r.pending, r.target.invoice, r.target.payment]));
             case 'days':
                 return downloadCsv(`sales-days_${rangeLabel}.csv`,
                     ['Date', 'Rep', 'Start', 'End', 'Status', 'Visits', 'Distance km', 'Start lat', 'Start lng', 'End lat', 'End lng'],
-                    sessions.rows.map(s => [s.dateKey, s.salesExecutiveName, fmtTime(s.startedAt), fmtTime(s.endedAt), s.status,
-                        s.visitCount ?? 0, s.distanceKm ?? '', s.startLocation?.lat, s.startLocation?.lng, s.endLocation?.lat, s.endLocation?.lng]));
+                    sessions.rows.map(s => [s.dateKey, s.salesExecutiveName, fmtTime(sessionStartMs(s)), fmtTime(sessionEndMs(s)), s.status,
+                        s.visitCount ?? 0, sessionDistanceKm(s, visits.rows) ?? '', s.startLocation?.lat, s.startLocation?.lng, s.endLocation?.lat, s.endLocation?.lng]));
             case 'visits':
                 return downloadCsv(`sales-visits_${rangeLabel}.csv`,
                     ['Date', 'Time', 'Rep', 'Party', 'Type', 'Purpose', 'Lead status', 'Order', 'Collected', 'Follow-up', 'Notes', 'Lat', 'Lng'],
-                    visits.rows.map(v => [v.dateKey, fmtTime(v.visitedAt), v.salesExecutiveName, v.partyName, v.partyType, v.purpose,
+                    visits.rows.map(v => [v.dateKey, fmtTime(visitMs(v)), v.salesExecutiveName, v.partyName, v.partyType, v.purpose,
                         v.leadStatus ?? '', v.orderValue ?? '', v.collectedAmount ?? '', v.followUpDate ?? '', v.notes, v.location?.lat, v.location?.lng]));
             case 'leads':
                 return downloadCsv('sales-leads.csv',
@@ -133,7 +144,7 @@ export default function SalesTeamPage() {
             case 'attendance':
                 return downloadCsv(`sales-attendance_${rangeLabel}.csv`,
                     ['Date', 'Rep', 'Status', 'Note'],
-                    attendance.rows.map(a => [a.dateKey, a.salesExecutiveName, a.status, a.note]));
+                    attendance.rows.map(a => [a.dateKey, a.salesExecutiveName, a.status, a.note ?? '']));
         }
     };
 
@@ -200,6 +211,7 @@ export default function SalesTeamPage() {
                             <tr>
                                 <th>{t('fieldSales.team.rep')}</th>
                                 <th>{t('fieldSales.team.col.days')}</th>
+                                <th>{t('fieldSales.tabs.attendance')}</th>
                                 <th>{t('fieldSales.team.col.visits')}</th>
                                 <th>{t('fieldSales.team.col.customers')}</th>
                                 <th>{t('fieldSales.team.col.km')}</th>
@@ -207,10 +219,11 @@ export default function SalesTeamPage() {
                                 <th>{t('fieldSales.team.col.collected')}</th>
                                 <th>{t('fieldSales.team.col.leads')}</th>
                                 <th>{t('fieldSales.team.col.expenses')}</th>
+                                <th>{t('fieldSales.target.title')}</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {summary.length === 0 && <tr><td colSpan={9} className="fs-empty">{t('fieldSales.team.noData')}</td></tr>}
+                            {summary.length === 0 && <tr><td colSpan={11} className="fs-empty">{t('fieldSales.team.noData')}</td></tr>}
                             {summary.map(r => (
                                 <tr key={r.uid}>
                                     <td>
@@ -218,6 +231,7 @@ export default function SalesTeamPage() {
                                         {r.open && <span className="fs-chip fs-chip--live"><span className="fs-dot fs-dot--live" />{t('fieldSales.team.onField')}</span>}
                                     </td>
                                     <td>{r.days}</td>
+                                    <td>{t('fieldSales.attendance.counts', { present: r.present, half: r.halfDays, leave: r.leave })}</td>
                                     <td>{r.visits}</td>
                                     <td>{r.customers}</td>
                                     <td>{r.km}</td>
@@ -225,6 +239,10 @@ export default function SalesTeamPage() {
                                     <td>{fmtINR(r.collected)}</td>
                                     <td>{r.leads}</td>
                                     <td>{fmtINR(r.claimed)}{r.pending > 0 && <div className="fs-muted">{t('fieldSales.team.pendingAmt', { amount: fmtINR(r.pending) })}</div>}</td>
+                                    <td>
+                                        {t('fieldSales.target.invoiceShort')} {r.target.invoice ? fmtINR(r.target.invoice) : '—'}
+                                        <div>{t('fieldSales.target.paymentShort')} {r.target.payment ? fmtINR(r.target.payment) : '—'}</div>
+                                    </td>
                                 </tr>
                             ))}
                         </tbody>
@@ -233,46 +251,7 @@ export default function SalesTeamPage() {
             )}
 
             {!loading && tab === 'days' && (
-                <div className="fs-table-wrap fs-card">
-                    <table className="fs-table">
-                        <thead>
-                            <tr>
-                                <th>{t('fieldSales.team.col.date')}</th>
-                                <th>{t('fieldSales.team.rep')}</th>
-                                <th>{t('fieldSales.team.col.time')}</th>
-                                <th>{t('fieldSales.team.col.visits')}</th>
-                                <th>{t('fieldSales.team.col.km')}</th>
-                                <th>{t('fieldSales.team.col.route')}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {sessions.rows.length === 0 && <tr><td colSpan={6} className="fs-empty">{t('fieldSales.team.noData')}</td></tr>}
-                            {sessions.rows.map(s => {
-                                const url = mapsRouteUrl(sessionPath(s, visits.rows));
-                                return (
-                                    <tr key={s.id}>
-                                        <td>{fmtDateKey(s.dateKey)}</td>
-                                        <td>{s.salesExecutiveName}</td>
-                                        <td>
-                                            {fmtTime(s.startedAt)} – {s.status === 'open'
-                                                ? <span className="fs-chip fs-chip--live">{t('fieldSales.history.open')}</span>
-                                                : fmtTime(s.endedAt)}
-                                            {!s.startLocation && <div className="fs-muted">{t('fieldSales.visit.noGps')}</div>}
-                                        </td>
-                                        <td>{s.visitCount ?? 0}</td>
-                                        <td>{s.distanceKm ?? '—'}</td>
-                                        <td>
-                                            {url
-                                                ? <a className="fs-link" href={url} target="_blank" rel="noopener noreferrer"><Navigation size={14} /> {t('fieldSales.history.route')}</a>
-                                                : '—'}
-                                        </td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                    <p className="fs-hint">{t('fieldSales.team.distanceHint')}</p>
-                </div>
+                <DailySessions sessions={sessions.rows} visits={visits.rows} leads={leads.rows} showRep />
             )}
 
             {!loading && tab === 'visits' && (
@@ -284,7 +263,7 @@ export default function SalesTeamPage() {
                             .map(d => (
                                 <div key={d} className="fs-day-group">
                                     <h3 className="fs-label">{fmtDateKey(d)}</h3>
-                                    <VisitList visits={visits.rows.filter(v => v.dateKey === d)} showRep />
+                                    <VisitList visits={visits.rows.filter(v => v.dateKey === d).sort((a, b) => visitMs(b) - visitMs(a))} showRep />
                                 </div>
                             ))}
                 </div>
@@ -380,20 +359,25 @@ export default function SalesTeamPage() {
             )}
 
             {!loading && tab === 'attendance' && (
-                <AttendanceGrid reps={shownReps} rows={attendance.rows} from={from} to={to} onError={fail} />
+                <AttendanceGrid reps={shownReps} rows={attendance.rows} sessions={sessions.rows} visits={visits.rows}
+                    from={from} to={to} editorUid={me.uid} onError={fail} />
             )}
         </div>
     );
 }
 
-function AttendanceGrid({ reps, rows, from, to, onError }: {
-    reps: Rep[]; rows: SalesAttendance[]; from: string; to: string; onError: (e: unknown) => void;
+function AttendanceGrid({ reps, rows, sessions, visits, from, to, editorUid, onError }: {
+    reps: Rep[]; rows: SalesAttendance[]; sessions: DaySession[]; visits: SalesVisit[]; editorUid: string; from: string; to: string; onError: (e: unknown) => void;
 }) {
     const { t } = useTranslation();
     const { tenantId } = useAuth();
     const days = dateKeysBetween(from, to).slice(-31);
     const byKey = new Map(rows.map(r => [`${r.salesExecutiveId}_${r.dateKey}`, r]));
+    const mark = (r: Rep, d: string, s: AttendanceStatus) => {
+        if (tenantId) markAttendance(db, tenantId, r, d, s, editorUid).catch(onError);
+    };
     return (
+        <div className="fs-stack">
         <div className="fs-table-wrap fs-card">
             <table className="fs-table fs-att-grid">
                 <thead>
@@ -416,8 +400,7 @@ function AttendanceGrid({ reps, rows, from, to, onError }: {
                                             value={row?.status ?? ''}
                                             title={`${r.name} · ${fmtDateKey(d)}`}
                                             aria-label={`${r.name} ${fmtDateKey(d)}`}
-                                            onChange={e => tenantId && e.target.value &&
-                                                markAttendance(db, tenantId, r, d, e.target.value as AttendanceStatus).catch(onError)}
+                                            onChange={e => e.target.value && mark(r, d, e.target.value as AttendanceStatus)}
                                         >
                                             <option value="">–</option>
                                             {ATTENDANCE_STATUSES.map(s => <option key={s} value={s}>{ATT_CODE[s]}</option>)}
@@ -432,6 +415,32 @@ function AttendanceGrid({ reps, rows, from, to, onError }: {
             <p className="fs-hint">
                 {ATTENDANCE_STATUSES.map(s => `${ATT_CODE[s]} = ${t(`fieldSales.attendance.${s}`)}`).join(' · ')}
             </p>
+        </div>
+            {[...days].reverse().map(d => {
+                const count = (s: AttendanceStatus) => rows.filter(r => r.dateKey === d && r.status === s).length;
+                return (
+                    <details key={d} className="fs-card">
+                        <summary className="fs-row-between">
+                            <strong>{fmtDateKey(d)}</strong>
+                            <span className="fs-muted">{t('fieldSales.attendance.counts', { present: count('present'), half: count('half_day'), leave: count('leave') })}</span>
+                        </summary>
+                        <ul className="fs-att-list">
+                            {reps.map(r => (
+                                <li key={r.uid}>
+                                    <div className="fs-row-between">
+                                        <span className="fs-strong">{r.name}</span>
+                                        <AttendanceSelect status={byKey.get(`${r.uid}_${d}`)?.status ?? null} label={`${r.name} ${fmtDateKey(d)}`}
+                                            onChange={s => mark(r, d, s)} />
+                                    </div>
+                                    <SessionStops
+                                        sessions={sessions.filter(s => s.dateKey === d && s.salesExecutiveId === r.uid)}
+                                        visits={visits.filter(v => v.dateKey === d && v.salesExecutiveId === r.uid)} />
+                                </li>
+                            ))}
+                        </ul>
+                    </details>
+                );
+            })}
         </div>
     );
 }

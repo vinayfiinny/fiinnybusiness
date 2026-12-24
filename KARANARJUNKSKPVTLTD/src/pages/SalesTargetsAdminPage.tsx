@@ -7,14 +7,16 @@
  *   month's values are shown as a default (marked "carried"). Saving creates a
  *   new doc for that month only — prior months are never touched.
  */
-import { useState, useEffect, useCallback } from 'react';
-import { doc, getDoc, setDoc, serverTimestamp, getDocs, query, where } from 'firebase/firestore';
+import { useState, useEffect, useMemo } from 'react';
+import { doc, setDoc, serverTimestamp, getDocs, query, where } from 'firebase/firestore';
 import { collection as fsCollection } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Loader2, Save, X, Edit2, Target, ChevronLeft, ChevronRight, ArrowUpCircle } from 'lucide-react';
 import { logAudit } from '../utils/auditLog';
+import { useSalesTargets } from '../hooks/useSalesTargets';
+import { toTarget } from '../utils/salesTargets';
 
 // ── Date helpers ─────────────────────────────────────────────────────────────
 
@@ -73,8 +75,12 @@ export default function SalesTargetsAdminPage() {
     const [targetMonth, setTargetMonth] = useState(currentYM());
     const [salesUsers, setSalesUsers] = useState<SalesUser[]>([]);
     const [loadingUsers, setLoadingUsers] = useState(true);
-    const [targetData, setTargetData] = useState<Record<string, UserTarget>>({});
-    const [loadingTargets, setLoadingTargets] = useState(false);
+    // Live, and resolved the same way as the rep's page and Team Performance.
+    const { targets, loading: loadingTargets, error: targetsError } = useSalesTargets(tenantId, targetMonth);
+    const targetData = useMemo(() => Object.fromEntries(Object.entries(targets).map(([uid, t]): [string, UserTarget] => [uid, {
+        invoice: t.invoice ? String(t.invoice) : '', payment: t.payment ? String(t.payment) : '',
+        hasDoc: t.hasDoc, carriedFrom: t.carriedFrom,
+    }])), [targets]);
 
     // Per-row edit state
     const [editingId, setEditingId] = useState<string | null>(null);
@@ -100,49 +106,8 @@ export default function SalesTargetsAdminPage() {
         })();
     }, [tenantId]);
 
-    // ── Load targets for the selected month (with carry-forward) ────────────
-    const loadTargets = useCallback(async () => {
-        if (!tenantId || salesUsers.length === 0) return;
-        setLoadingTargets(true);
-        const prev = prevYM(targetMonth);
-        const result: Record<string, UserTarget> = {};
-
-        await Promise.all(salesUsers.map(async u => {
-            const thisRef = doc(db, 'tenants', tenantId, 'salesTargets', `${u.id}_${targetMonth}`);
-            const thisSnap = await getDoc(thisRef);
-            if (thisSnap.exists()) {
-                const d = thisSnap.data();
-                result[u.id] = {
-                    invoice: String(d.invoiceTarget ?? ''),
-                    payment: String(d.paymentTarget ?? ''),
-                    hasDoc: true,
-                    carriedFrom: '',
-                };
-            } else {
-                // Try previous month for carry-forward
-                const prevRef = doc(db, 'tenants', tenantId, 'salesTargets', `${u.id}_${prev}`);
-                const prevSnap = await getDoc(prevRef);
-                if (prevSnap.exists()) {
-                    const d = prevSnap.data();
-                    result[u.id] = {
-                        invoice: String(d.invoiceTarget ?? ''),
-                        payment: String(d.paymentTarget ?? ''),
-                        hasDoc: false,
-                        carriedFrom: prev,
-                    };
-                } else {
-                    result[u.id] = { invoice: '', payment: '', hasDoc: false, carriedFrom: '' };
-                }
-            }
-        }));
-
-        setTargetData(result);
-        setLoadingTargets(false);
-        // Cancel any in-progress edit when month changes
-        setEditingId(null);
-    }, [tenantId, targetMonth, salesUsers]);
-
-    useEffect(() => { loadTargets(); }, [loadTargets]);
+    // A draft belongs to the month it was opened in.
+    useEffect(() => { setEditingId(null); }, [targetMonth]);
 
     // ── Edit helpers ────────────────────────────────────────────────────────
     const startEdit = (userId: string) => {
@@ -161,8 +126,8 @@ export default function SalesTargetsAdminPage() {
         setSaving(true);
         try {
             const docId = `${user.id}_${targetMonth}`;
-            const invVal = parseFloat(draft.invoice) || 0;
-            const pmtVal = parseFloat(draft.payment) || 0;
+            const invVal = toTarget(draft.invoice);
+            const pmtVal = toTarget(draft.payment);
             await setDoc(doc(db, 'tenants', tenantId, 'salesTargets', docId), {
                 userId: user.id,
                 userName: user.name || user.email,
@@ -172,12 +137,6 @@ export default function SalesTargetsAdminPage() {
                 paymentTarget: pmtVal,
                 updatedAt: serverTimestamp(),
             }, { merge: true });
-
-            // Update local state without re-fetching
-            setTargetData(prev => ({
-                ...prev,
-                [user.id]: { invoice: String(invVal), payment: String(pmtVal), hasDoc: true, carriedFrom: '' },
-            }));
 
             logAudit({
                 db, tenantId,
@@ -247,6 +206,8 @@ export default function SalesTargetsAdminPage() {
                     This Month
                 </button>
             </div>
+
+            {targetsError && <p role="alert" className="text-red-600">Could not load targets. Check your connection and reload.</p>}
 
             {/* ── Content ── */}
             {salesUsers.length === 0 ? (
@@ -366,7 +327,7 @@ export default function SalesTargetsAdminPage() {
                                             ) : (
                                                 <button
                                                     onClick={() => startEdit(user.id)}
-                                                    disabled={!!editingId}
+                                                    disabled={!!editingId || !!targetsError}
                                                     className="btn btn-secondary"
                                                     style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.3rem', opacity: editingId && editingId !== user.id ? 0.4 : 1 }}
                                                 >

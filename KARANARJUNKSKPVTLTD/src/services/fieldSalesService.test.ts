@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-    dateKeysBetween, haversineKm, istDateKey, mapsRouteUrl, monthKeysBetween, pathDistanceKm, sessionPath,
-    unendedSessions, type DaySession, type SalesVisit,
+    dateKeysBetween, haversineKm, istDateKey, mapsRouteUrl, monthEnd, monthKeysBetween, pathDistanceKm,
+    sessionDistanceKm, sessionPath, sessionStops, unendedSessions, type DaySession, type RoutePoint, type SalesVisit,
 } from './fieldSalesService';
 import { buildPlanEntitlement, derivePlanEditorState, isFeatureGroupAllowed, navFeatureGroupForPath } from '../utils/subscriptionCatalog';
 import type { PlanEntitlements } from '../utils/subscriptionPlans';
@@ -88,5 +88,45 @@ describe('route distance', () => {
         const day = (id: string, dateKey: string, status: string) => ({ id, dateKey, status }) as DaySession;
         expect(unendedSessions([day('t', '2026-12-22', 'open'), day('y', '2026-12-21', 'open'), day('c', '2026-12-20', 'closed')], '2026-12-22')
             .map(s => s.id)).toEqual(['y']);
+    });
+    describe('GPS drift', () => {
+        // 0.001 degrees of latitude is about 111 m.
+        const north = (m: number, extra: Partial<RoutePoint> = {}): RoutePoint =>
+            ({ lat: nashik.lat + m / 111_195, lng: nashik.lng, accuracy: 15, ...extra });
+        it('gives 0 km when a day starts and ends at one place 120 m of drift apart', () => {
+            expect(pathDistanceKm([north(0), north(120)])).toBe(0);
+        });
+        it('gives 0 km for hours of drift around one shop', () => {
+            const drift = [0, 90, -40, 120, 10, 140, -5, 110].map((m, i) => north(m, { tracked: i > 0, at: 1 + i * 600_000 }));
+            expect(pathDistanceKm(drift)).toBe(0);
+        });
+        it('keeps both legs of a real round trip', () => {
+            expect(pathDistanceKm([north(0), north(5000), north(80)])).toBeCloseTo(9.9, 1);
+        });
+        it('adds up a slow walk made of short steps', () => {
+            const walk = Array.from({ length: 21 }, (_, i) => north(i * 100, { tracked: true, at: 1 + i * 90_000 }));
+            expect(pathDistanceKm(walk)).toBe(2);
+        });
+        it('ignores loose fixes and impossible jumps', () => {
+            const T = 1_800_000_000_000;
+            expect(pathDistanceKm([north(0), north(3000, { tracked: true, accuracy: 900 }), north(0)])).toBe(0);
+            expect(pathDistanceKm([north(0, { at: T }), north(50_000, { tracked: true, at: T + 60_000 }), north(20, { at: T + 120_000 })])).toBe(0);
+        });
+    });
+
+    it('measures each session of a day from its own visits, in visit order', () => {
+        const v = (id: string, sessionId: string, lat: number, visitedAtMs: number) =>
+            ({ id, sessionId, location: { lat, lng: 73.7, accuracy: 5 }, visitedAt: null, visitedAtMs }) as unknown as SalesVisit;
+        const visits = [v('late', 's1', 19.8, 300), v('other', 's2', 15, 250), v('early', 's1', 19.9, 200)];
+        const s1 = { id: 's1', startLocation: { lat: 20, lng: 73.7, accuracy: 5 }, startedAtMs: 100, startedAt: null, distanceKm: 0.1 } as unknown as DaySession;
+        expect(sessionStops(s1, visits).map(x => x.id)).toEqual(['early', 'late']);
+        expect(sessionDistanceKm(s1, visits)).toBeCloseTo(22.2, 1);
+        // No points to measure: keep what was stored.
+        expect(sessionDistanceKm({ id: 'x', startLocation: null, distanceKm: 7 } as unknown as DaySession, [])).toBe(7);
+    });
+
+    it('knows how long a month is', () => {
+        expect(monthEnd('2026-12')).toBe('2026-12-31');
+        expect(monthEnd('2028-02')).toBe('2028-02-29');
     });
 });

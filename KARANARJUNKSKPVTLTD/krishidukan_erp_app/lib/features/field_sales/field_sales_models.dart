@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:intl/intl.dart';
 
 /// Field sales data, mirroring src/services/fieldSalesService.ts field for
 /// field — the web and this app read and write the same documents.
@@ -105,10 +106,15 @@ class GeoFix {
 }
 
 class PathPoint {
-  const PathPoint(this.lat, this.lng, this.at);
+  const PathPoint(this.lat, this.lng, this.at,
+      {this.accuracy, this.tracked = false});
   final double lat;
   final double lng;
   final int at; // epoch ms
+  final int? accuracy; // metres; absent on points from before Dec 2026
+
+  /// Recorded automatically, so it may be noise. Start, visits and end are not.
+  final bool tracked;
 }
 
 double haversineKm(double lat1, double lng1, double lat2, double lng2) {
@@ -123,16 +129,86 @@ double haversineKm(double lat1, double lng1, double lat2, double lng2) {
   return 2 * r * math.asin(math.min(1, math.sqrt(h)));
 }
 
-/// Straight-line km along the points; steps under 30 m are GPS jitter.
+/// A looser fix than this cannot say which shop the rep is at.
+const maxFixAccuracyM = 200;
+
+/// Automatic points looser than this are ignored.
+const maxTrackAccuracyM = 100;
+
+/// Nobody drives between shops faster than this: such a jump is a bad fix.
+const _maxSpeedKmh = 160;
+
+/// Shorter moves cannot be told apart from GPS drift, even with a "good" fix.
+const _minMoveKm = 0.15;
+
+/// The points that count as real movement, starting with the first usable one.
+///
+/// GPS drifts while a phone lies still, so movement is measured from the last
+/// place the rep is known to have been, and only once they are further from it
+/// than drift can explain: 150 m, or the two fixes' combined error if larger.
+/// A slow walk still counts, because the starting place stays put until then.
+List<PathPoint> _countedMoves(List<PathPoint> pts) {
+  final kept = <PathPoint>[];
+  for (final p in pts) {
+    final accuracy = p.accuracy ?? 0;
+    if (accuracy > (p.tracked ? maxTrackAccuracyM : maxFixAccuracyM)) continue;
+    if (kept.isEmpty) {
+      kept.add(p);
+      continue;
+    }
+    final from = kept.last;
+    final step = haversineKm(from.lat, from.lng, p.lat, p.lng);
+    if (step < math.max(_minMoveKm, ((from.accuracy ?? 0) + accuracy) / 1000)) {
+      continue;
+    }
+    final hours = (p.at - from.at) / 3600000;
+    if (p.tracked &&
+        from.at > 0 &&
+        p.at > 0 &&
+        hours > 0 &&
+        step / hours > _maxSpeedKmh) {
+      continue;
+    }
+    kept.add(p);
+  }
+  return kept;
+}
+
+/// Straight-line km along the points, without GPS drift: a day that starts and
+/// ends at one place is 0 km, and a real round trip keeps both of its legs.
+/// Keep in step with pathDistanceKm in src/services/fieldSalesService.ts.
 double pathDistanceKm(List<PathPoint> pts) {
+  final moves = _countedMoves(pts);
   var total = 0.0;
-  for (var i = 1; i < pts.length; i++) {
-    final step =
-        haversineKm(pts[i - 1].lat, pts[i - 1].lng, pts[i].lat, pts[i].lng);
-    if (step >= 0.03) total += step;
+  for (var i = 1; i < moves.length; i++) {
+    total += haversineKm(
+        moves[i - 1].lat, moves[i - 1].lng, moves[i].lat, moves[i].lng);
   }
   return (total * 10).round() / 10;
 }
+
+/// The line to draw: start, every visit and end, plus tracked points that are
+/// real movement.
+List<PathPoint> routeLine(List<PathPoint> pts) {
+  final moves = _countedMoves(pts).toSet();
+  return [
+    for (final p in pts)
+      if (!p.tracked || moves.contains(p)) p
+  ];
+}
+
+/// Google Maps directions to one place, from wherever the user is.
+Uri mapsDirectionsUri(GeoFix f) => Uri.https('www.google.com', '/maps/dir/', {
+      'api': '1',
+      'destination':
+          '${f.lat.toStringAsFixed(6)},${f.lng.toStringAsFixed(6)}'
+    });
+
+/// Google Maps at one place.
+Uri mapsPlaceUri(GeoFix f) => Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': '${f.lat.toStringAsFixed(6)},${f.lng.toStringAsFixed(6)}'
+    });
 
 /// Google Maps directions through the day's points (Maps accepts at most 9 waypoints).
 Uri? mapsRouteUri(List<PathPoint> pts) {
@@ -158,6 +234,11 @@ Uri? mapsRouteUri(List<PathPoint> pts) {
 
 DateTime? _ts(Object? v) => v is Timestamp ? v.toDate() : null;
 String _s(Object? v) => v is String ? v : '';
+
+/// The phone's clock when the rep tapped, or the server time on older records.
+/// Offline, the server time is only the time of the later upload.
+DateTime? _when(Object? ms, Object? ts) =>
+    ms is num ? DateTime.fromMillisecondsSinceEpoch(ms.toInt()) : _ts(ts);
 double? _n(Object? v) => v is num ? v.toDouble() : null;
 
 // ── Records ─────────────────────────────────────────────────────────────────
@@ -167,8 +248,8 @@ class DaySession {
         repName = _s(d['salesExecutiveName']),
         dateKey = _s(d['dateKey']),
         isOpen = d['status'] == 'open',
-        startedAt = _ts(d['startedAt']),
-        endedAt = _ts(d['endedAt']),
+        startedAt = _when(d['startedAtMs'], d['startedAt']),
+        endedAt = _when(d['endedAtMs'], d['endedAt']),
         startLocation = GeoFix.fromMap(d['startLocation']),
         endLocation = GeoFix.fromMap(d['endLocation']),
         trackPoints = [
@@ -177,7 +258,11 @@ class DaySession {
               PathPoint(
                   (p['lat'] as num).toDouble(),
                   (p['lng'] as num).toDouble(),
-                  p['at'] is num ? (p['at'] as num).toInt() : 0),
+                  p['at'] is num ? (p['at'] as num).toInt() : 0,
+                  accuracy: p['accuracy'] is num
+                      ? (p['accuracy'] as num).round()
+                      : null,
+                  tracked: true),
         ],
         distanceKm = _n(d['distanceKm']),
         visitCount = (d['visitCount'] as num?)?.toInt() ?? 0;
@@ -195,34 +280,75 @@ class DaySession {
   final double? distanceKm;
   final int visitCount;
 
+  /// Minutes worked, up to [now] for an open day. Null when the day was closed
+  /// later without an end time.
+  int? workedMinutes([DateTime? now]) {
+    final end = isOpen ? (now ?? DateTime.now()) : endedAt;
+    if (startedAt == null || end == null || end.isBefore(startedAt!)) {
+      return null;
+    }
+    return end.difference(startedAt!).inMinutes;
+  }
+
+  /// This session's visits in the order they were made.
+  List<SalesVisit> stops(List<SalesVisit> visits) {
+    int ms(SalesVisit v) => v.visitedAt?.millisecondsSinceEpoch ?? 1 << 52;
+    return visits.where((v) => v.sessionId == id).toList()
+      ..sort((a, b) => ms(a).compareTo(ms(b)));
+  }
+
   /// Start, tracked points and visits, then end (sessionPath on web).
   ///
-  /// logVisit stores a visit's fix twice: on the visit (server clock) and as a
-  /// route point (phone clock). Only the route point is used, so a wrong phone
-  /// clock cannot make the same leg count twice. Start and end stay outermost.
-  List<PathPoint> path(List<SalesVisit> visits, {GeoFix? endFix}) {
-    final tracked = {for (final p in trackPoints) (p.lat, p.lng)};
-    final route = <PathPoint>[
-      ...trackPoints,
+  /// logVisit stores a visit's fix twice: on the visit and as a route point
+  /// (phone clock). Only the route point is used, because on older visits
+  /// (server clock) a wrong phone clock would sort the two copies apart and
+  /// count the same leg again. Start and end stay outermost.
+  List<PathPoint> path(List<SalesVisit> visits,
+      {GeoFix? endFix, DateTime? endAt}) {
+    final visited = {
       for (final v in visits)
-        if (v.location != null &&
-            v.sessionId == id &&
-            !tracked.contains((v.location!.lat, v.location!.lng)))
-          PathPoint(v.location!.lat, v.location!.lng,
-              v.visitedAt?.millisecondsSinceEpoch ?? 0),
+        if (v.location != null && v.sessionId == id)
+          (v.location!.lat, v.location!.lng): v
+    };
+    final recorded = {for (final p in trackPoints) (p.lat, p.lng)};
+    final route = <PathPoint>[
+      for (final p in trackPoints)
+        if (visited[(p.lat, p.lng)] case final v?)
+          PathPoint(p.lat, p.lng, p.at, accuracy: v.location!.accuracy)
+        else
+          p,
+      for (final e in visited.entries)
+        if (!recorded.contains(e.key))
+          PathPoint(e.key.$1, e.key.$2,
+              e.value.visitedAt?.millisecondsSinceEpoch ?? 0,
+              accuracy: e.value.location!.accuracy),
     ]..sort((a, b) => a.at.compareTo(b.at));
     final end = endFix ?? endLocation;
     return [
       if (startLocation != null)
         PathPoint(startLocation!.lat, startLocation!.lng,
-            startedAt?.millisecondsSinceEpoch ?? 0),
+            startedAt?.millisecondsSinceEpoch ?? 0,
+            accuracy: startLocation!.accuracy),
       ...route,
       if (end != null)
-        PathPoint(
-            end.lat, end.lng, endedAt?.millisecondsSinceEpoch ?? 1 << 52),
+        PathPoint(end.lat, end.lng,
+            (endAt ?? endedAt)?.millisecondsSinceEpoch ?? 1 << 52,
+            accuracy: end.accuracy),
     ];
   }
+
+  /// Distance worked out from the points. This also gives a running figure for
+  /// an open day and corrects days saved before drift was filtered. The stored
+  /// value is used only when there are no points to measure.
+  double? distance(List<SalesVisit> visits) {
+    final p = path(visits);
+    return p.length > 1 ? pathDistanceKm(p) : distanceKm;
+  }
 }
+
+/// How many different shops were visited.
+int storeCount(Iterable<SalesVisit> visits) =>
+    visits.map((v) => v.partyId ?? v.partyName).toSet().length;
 
 const visitPurposes = {
   'new_pitch': 'New pitch',
@@ -230,6 +356,8 @@ const visitPurposes = {
   'order': 'Order booking',
   'collection': 'Payment collection',
   'complaint': 'Complaint / service',
+  'delivery': 'Product delivery',
+  'stock_check': 'Stock check',
   'other': 'Other',
 };
 
@@ -269,6 +397,7 @@ class SalesVisit {
         isLead = d['partyType'] == 'lead',
         partyId = d['partyId'] is String ? d['partyId'] as String : null,
         partyName = _s(d['partyName']),
+        partyArea = _s(d['partyArea']),
         purpose = _s(d['purpose']),
         leadStatus =
             d['leadStatus'] is String ? d['leadStatus'] as String : null,
@@ -278,7 +407,7 @@ class SalesVisit {
         followUpDate =
             d['followUpDate'] is String ? d['followUpDate'] as String : null,
         location = GeoFix.fromMap(d['location']),
-        visitedAt = _ts(d['visitedAt']);
+        visitedAt = _when(d['visitedAtMs'], d['visitedAt']);
 
   final String id;
   final String repId;
@@ -288,6 +417,7 @@ class SalesVisit {
   final bool isLead;
   final String? partyId;
   final String partyName;
+  final String partyArea;
   final String purpose;
   final String? leadStatus;
   final double? orderValue;
@@ -310,6 +440,9 @@ class SalesLead {
             ? d['status'] as String
             : 'new',
         notes = _s(d['notes']),
+        location = GeoFix.fromMap(d['location']),
+        sessionId = d['sessionId'] is String ? d['sessionId'] as String : null,
+        lastVisitAt = _ts(d['lastVisitAt']),
         active = d['active'] != false;
 
   final String id;
@@ -321,6 +454,11 @@ class SalesLead {
   final String area;
   final String status;
   final String notes;
+  final GeoFix? location;
+
+  /// The day session it was added in, when one was open.
+  final String? sessionId;
+  final DateTime? lastVisitAt;
   final bool active;
 
   bool get isOpen =>
@@ -367,7 +505,163 @@ class SalesExpense {
 }
 
 class Rep {
-  const Rep(this.uid, this.name);
+  const Rep(this.uid, this.name,
+      {this.assignedRetailers = const [], this.assignedDistricts = const []});
   final String uid;
   final String name;
+
+  /// The customers whose bills and payments count towards this rep's target.
+  final List<String> assignedRetailers;
+  final List<String> assignedDistricts;
+}
+
+// ── Sales targets ───────────────────────────────────────────────────────────
+/// A rep's target for a month, set on the web's Sales Target page.
+class SalesTarget {
+  const SalesTarget(this.invoice, this.payment, {this.carried = false});
+  final double invoice;
+  final double payment;
+
+  /// Last month's target, still in force because this month has none yet.
+  final bool carried;
+}
+
+String previousMonth(String ym) {
+  final y = int.parse(ym.substring(0, 4)), m = int.parse(ym.substring(5, 7));
+  return m == 1
+      ? '${y - 1}-12'
+      : '$y-${(m - 1).toString().padLeft(2, '0')}';
+}
+
+/// 'December 2026'
+String fmtMonth(String ym) =>
+    DateFormat('MMMM yyyy').format(DateTime.parse('$ym-01'));
+
+String nextMonth(String ym) {
+  final y = int.parse(ym.substring(0, 4)), m = int.parse(ym.substring(5, 7));
+  return m == 12
+      ? '${y + 1}-01'
+      : '$y-${(m + 1).toString().padLeft(2, '0')}';
+}
+
+/// 'FY 2026-27' (April to March), as the web's Sales Target page saves it.
+String financialYear(String ym) {
+  final y = int.parse(ym.substring(0, 4)), m = int.parse(ym.substring(5, 7));
+  final from = m >= 4 ? y : y - 1;
+  return 'FY $from-${((from + 1) % 100).toString().padLeft(2, '0')}';
+}
+
+/// '4h 20m'
+String fmtMinutes(int m) => m < 60 ? '${m}m' : '${m ~/ 60}h ${m % 60}m';
+
+/// Last day of the month 'YYYY-MM'.
+String monthEnd(String ym) => DateTime.utc(
+        int.parse(ym.substring(0, 4)), int.parse(ym.substring(5, 7)) + 1, 0)
+    .toIso8601String()
+    .substring(0, 10);
+
+/// Targets in force in [month], by rep uid (resolveTargets on web).
+Map<String, SalesTarget> resolveTargets(
+    Iterable<Map<String, dynamic>> docs, String month) {
+  double value(Object? v) {
+    final n = v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
+    return n.isFinite && n > 0 ? n : 0;
+  }
+
+  final out = <String, SalesTarget>{};
+  for (final m in [previousMonth(month), month]) {
+    for (final d in docs.where((d) => d['month'] == m)) {
+      out[_s(d['userId'])] = SalesTarget(
+          value(d['invoiceTarget']), value(d['paymentTarget']),
+          carried: m != month);
+    }
+  }
+  return out;
+}
+
+/// What was achieved against a [SalesTarget].
+class SalesAchieved {
+  const SalesAchieved({required this.invoice, required this.payment});
+  final double invoice;
+
+  /// Null for a rep: customers' payment records are readable by admins only.
+  final double? payment;
+}
+
+/// The part of [byRetailer] (rupees per retailer id) that counts for [rep]:
+/// their assigned retailers and everyone in their assigned districts. The same
+/// rule as the web's Sales Targets and Team Performance pages.
+double repShare(Rep rep, Map<String, String> retailerDistricts,
+    Map<String, double> byRetailer) {
+  final ids = rep.assignedRetailers.toSet();
+  final districts = {for (final d in rep.assignedDistricts) d.toLowerCase()};
+  var total = 0.0;
+  for (final e in byRetailer.entries) {
+    final district = retailerDistricts[e.key];
+    if (district == null) continue; // not a customer of this business
+    if (ids.contains(e.key) || districts.contains(district.toLowerCase())) {
+      total += e.value;
+    }
+  }
+  return total;
+}
+
+// ── Reports ─────────────────────────────────────────────────────────────────
+/// A period in numbers, from one rep's own records.
+class SalesReport {
+  SalesReport(
+      {required List<DaySession> sessions,
+      required List<SalesVisit> visits,
+      required List<SalesAttendance> attendance,
+      required List<SalesExpense> expenses})
+      : visitCount = visits.length,
+        stores = storeCount(visits),
+        // A rep who forgot to mark attendance still worked if they started.
+        daysWorked = {
+          for (final a in attendance)
+            if (a.status == 'present' || a.status == 'half_day') a.dateKey,
+          for (final s in sessions) s.dateKey,
+        }.length,
+        minutes = sessions.fold(0, (t, s) => t + (s.workedMinutes() ?? 0)),
+        km = (sessions.fold<double>(
+                        0, (t, s) => t + (s.distance(visits) ?? 0)) *
+                    10)
+                .round() /
+            10,
+        orders = visits.fold(0, (t, v) => t + (v.orderValue ?? 0)),
+        collected = visits.fold(0, (t, v) => t + (v.collectedAmount ?? 0)),
+        claimed = expenses
+            .where((e) => e.status != 'rejected')
+            .fold(0, (t, e) => t + e.amount),
+        pending = expenses
+            .where((e) => e.status == 'pending')
+            .fold(0, (t, e) => t + e.amount),
+        byDay = _count(visits.map((v) => v.dateKey)),
+        byPurpose = Map.fromEntries(_count(visits.map((v) => v.purpose))
+            .entries
+            .toList()
+          ..sort((a, b) => b.value.compareTo(a.value)));
+
+  final int visitCount;
+  final int stores;
+  final int daysWorked;
+  final int minutes;
+  final double km;
+  final double orders;
+  final double collected;
+  final double claimed;
+  final double pending;
+  final Map<String, int> byDay;
+  final Map<String, int> byPurpose;
+
+  /// Per day actually worked, so weekends do not count against the rep.
+  double get visitsPerDay => daysWorked == 0 ? 0 : visitCount / daysWorked;
+
+  static Map<String, int> _count(Iterable<String> keys) {
+    final out = <String, int>{};
+    for (final k in keys) {
+      out[k] = (out[k] ?? 0) + 1;
+    }
+    return out;
+  }
 }

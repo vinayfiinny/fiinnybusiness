@@ -1,8 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
 
 import '../../core/tenant_path.dart';
+import '../../core/audit.dart';
+import '../../core/format.dart';
+import '../../core/parse.dart';
+import '../analytics/analytics_repository.dart';
+import '../analytics/models.dart';
 import '../auth/auth_repository.dart';
 import 'field_sales_models.dart';
 
@@ -60,6 +64,71 @@ class FieldSalesRepository {
       _dated(
           fsExpenses, from, to, repId, SalesExpense.fromDoc, (r) => r.dateKey);
 
+  /// Targets in force in [month], live. The web keeps every tenant's targets,
+  /// master included, under /tenants/{id}/.
+  Stream<Map<String, SalesTarget>> targets(String month) => _db
+      .collection('tenants')
+      .doc(_user.tenantId)
+      .collection('salesTargets')
+      .where('month', whereIn: [month, previousMonth(month)])
+      .snapshots()
+      .map((s) => resolveTargets(s.docs.map((d) => d.data()), month));
+
+  /// Admin: set a rep's target. The same document and fields as the web's
+  /// Sales Target page, so the change shows there and on every other screen.
+  Future<void> setTarget(
+      Rep rep, String month, double invoice, double payment) async {
+    await _settle(_db
+        .collection('tenants')
+        .doc(_user.tenantId)
+        .collection('salesTargets')
+        .doc('${rep.uid}_$month')
+        .set({
+      'userId': rep.uid,
+      'userName': rep.name,
+      'month': month,
+      'financialYear': financialYear(month),
+      'invoiceTarget': invoice,
+      'paymentTarget': payment,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true)));
+    logAudit(_db, _user,
+        module: 'Worklist',
+        action: 'Update',
+        entityName: rep.name,
+        description:
+            'Sales target set for ${fmtMonth(month)} · Invoice: ${fmtInr(invoice)} · Payment: ${fmtInr(payment)}');
+  }
+
+  /// District of every customer, by id: decides whose target a sale counts for.
+  Future<Map<String, String>> retailerDistricts() async {
+    final s = await _col('retailers').get();
+    return {for (final d in s.docs) d.id: str(d.data()['district'])};
+  }
+
+  /// Admin: account payments received in [month], by customer. The rules do
+  /// not let reps read these.
+  Future<Map<String, double>> payments(
+      Iterable<String> retailerIds, String month) async {
+    final ids = retailerIds.toList();
+    final out = <String, double>{};
+    // A few at a time: a business may have hundreds of customers.
+    for (var i = 0; i < ids.length; i += 25) {
+      final batch = ids.sublist(i, i + 25 > ids.length ? ids.length : i + 25);
+      final snaps = await Future.wait(batch.map((id) => _col('retailers')
+          .doc(id)
+          .collection('payments')
+          .where('paymentDate', isGreaterThanOrEqualTo: '$month-01')
+          .where('paymentDate', isLessThan: '${nextMonth(month)}-01')
+          .get()));
+      for (final (j, s) in snaps.indexed) {
+        out[batch[j]] =
+            s.docs.fold(0, (t, d) => t + dbl(d.data()['amount']));
+      }
+    }
+    return out;
+  }
+
   Stream<List<SalesLead>> leads(String? repId) {
     Query<Map<String, dynamic>> q = _col(fsLeads);
     if (repId != null) q = q.where('salesExecutiveId', isEqualTo: repId);
@@ -85,13 +154,17 @@ class FieldSalesRepository {
               d.data()['email']
             ]
                 .whereType<String>()
-                .firstWhere((v) => v.isNotEmpty, orElse: () => d.id))
+                .firstWhere((v) => v.isNotEmpty, orElse: () => d.id),
+            assignedRetailers: _strings(d.data()['assignedRetailers']),
+            assignedDistricts: _strings(d.data()['assignedDistricts']))
     ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return out;
   }
 
   // ── Rep actions ───────────────────────────────────────────────────────────
-  Future<void> startDay(GeoFix? fix) async {
+  /// Opens a session and marks the day present. [marked] is today's attendance
+  /// so far: a half day stays a half day when the rep starts again.
+  Future<void> startDay(GeoFix fix, {String? marked}) async {
     final day = istDateKey();
     final batch = _db.batch();
     batch.set(_col(fsSessions).doc(), {
@@ -101,25 +174,17 @@ class FieldSalesRepository {
       'monthKey': day.substring(0, 7),
       'status': 'open',
       'startedAt': FieldValue.serverTimestamp(),
-      'startLocation': fix?.toMap(),
+      'startedAtMs': DateTime.now().millisecondsSinceEpoch,
+      'startLocation': fix.toMap(),
       'trackPoints': <Object>[],
       'visitCount': 0,
       'distanceKm': null,
     });
-    batch.set(
-      _col(fsAttendance).doc('${uid}_$day'),
-      {
-        'salesExecutiveId': uid,
-        'salesExecutiveName': _name,
-        'dateKey': day,
-        'monthKey': day.substring(0, 7),
-        'status': 'present',
-        'note': '',
-        'updatedAt': FieldValue.serverTimestamp(),
-      },
-      SetOptions(merge: true),
-    );
-    await batch.commit();
+    if (marked != 'present' && marked != 'half_day') {
+      batch.set(_col(fsAttendance).doc('${uid}_$day'),
+          _attendance(uid, _name, day, 'present'), SetOptions(merge: true));
+    }
+    await _settle(batch.commit());
   }
 
   Future<void> addTrackPoint(String sessionId, GeoFix fix) =>
@@ -128,7 +193,8 @@ class FieldSalesRepository {
           {
             'lat': fix.lat,
             'lng': fix.lng,
-            'at': DateTime.now().millisecondsSinceEpoch
+            'at': DateTime.now().millisecondsSinceEpoch,
+            'accuracy': fix.accuracy,
           }
         ]),
       });
@@ -136,30 +202,39 @@ class FieldSalesRepository {
   /// Close an earlier day that was never ended. The real end time and place are
   /// unknown, so both stay empty (closeForgottenDay on web).
   Future<void> closeForgottenDay(DaySession s, List<SalesVisit> visits) =>
-      _col(fsSessions).doc(s.id).update({
+      _settle(_col(fsSessions).doc(s.id).update({
         'status': 'closed',
         'endedAt': null,
         'endLocation': null,
         'distanceKm': pathDistanceKm(s.path(visits)),
-      });
+      }));
 
   Future<double> endDay(
       DaySession s, List<SalesVisit> visits, GeoFix? fix) async {
-    final km = pathDistanceKm(s.path(visits, endFix: fix));
-    await _col(fsSessions).doc(s.id).update({
+    final now = DateTime.now();
+    final km = pathDistanceKm(s.path(visits, endFix: fix, endAt: now));
+    await _settle(_col(fsSessions).doc(s.id).update({
       'status': 'closed',
       'endedAt': FieldValue.serverTimestamp(),
+      'endedAtMs': now.millisecondsSinceEpoch,
       'endLocation': fix?.toMap(),
       'distanceKm': km,
-    });
+    }));
     return km;
   }
 
+  /// One batch: the visit, the open day's count and route point, and the lead.
+  /// [store] is a shop first entered during this visit; it is saved as the
+  /// rep's lead at the same location. [placeLead] also gives an existing lead
+  /// that has no location this one.
   Future<void> logVisit({
     required DaySession? session,
     required bool isLead,
-    required String partyId,
+    String? partyId,
     required String partyName,
+    String partyArea = '',
+    NewStore? store,
+    bool placeLead = false,
     required String purpose,
     String? leadStatus,
     double? orderValue,
@@ -168,8 +243,10 @@ class FieldSalesRepository {
     String? followUpDate,
     GeoFix? fix,
   }) async {
-    final day = istDateKey();
+    final now = DateTime.now();
+    final day = istDateKey(now);
     final batch = _db.batch();
+    final storeRef = store == null ? null : _col(fsLeads).doc();
     batch.set(_col(fsVisits).doc(), {
       'salesExecutiveId': uid,
       'salesExecutiveName': _name,
@@ -177,8 +254,9 @@ class FieldSalesRepository {
       'dateKey': day,
       'monthKey': day.substring(0, 7),
       'partyType': isLead ? 'lead' : 'customer',
-      'partyId': partyId,
+      'partyId': storeRef?.id ?? partyId,
       'partyName': partyName.trim(),
+      'partyArea': partyArea.trim(),
       'purpose': purpose,
       'leadStatus': isLead ? leadStatus : null,
       'orderValue': orderValue,
@@ -187,6 +265,7 @@ class FieldSalesRepository {
       'followUpDate': followUpDate,
       'location': fix?.toMap(),
       'visitedAt': FieldValue.serverTimestamp(),
+      'visitedAtMs': now.millisecondsSinceEpoch,
     });
     if (session != null && session.isOpen) {
       batch.update(_col(fsSessions).doc(session.id), {
@@ -196,49 +275,58 @@ class FieldSalesRepository {
             {
               'lat': fix.lat,
               'lng': fix.lng,
-              'at': DateTime.now().millisecondsSinceEpoch
+              'at': now.millisecondsSinceEpoch,
+              'accuracy': fix.accuracy,
             }
           ]),
       });
     }
-    if (isLead) {
+    if (storeRef != null) {
+      batch.set(storeRef, {
+        ..._lead(store!, leadStatus ?? 'new', notes, fix, session),
+        'lastVisitAt': FieldValue.serverTimestamp(),
+      });
+    } else if (isLead) {
       batch.update(_col(fsLeads).doc(partyId), {
         if (leadStatus != null) 'status': leadStatus,
+        if (placeLead && fix != null) 'location': fix.toMap(),
         'lastVisitAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
     }
-    await batch.commit();
+    await _settle(batch.commit());
   }
 
-  Future<void> createLead({
-    required String name,
-    String contactPerson = '',
-    String phone = '',
-    String area = '',
-    String status = 'new',
-    String notes = '',
-    GeoFix? fix,
-  }) =>
-      _col(fsLeads).add({
+  Map<String, Object?> _lead(NewStore x, String status, String notes,
+          GeoFix? fix, DaySession? session) =>
+      {
         'salesExecutiveId': uid,
         'salesExecutiveName': _name,
-        'name': name.trim(),
-        'contactPerson': contactPerson.trim(),
-        'phone': phone.trim(),
-        'area': area.trim(),
+        'name': x.name.trim(),
+        'contactPerson': x.contactPerson.trim(),
+        'phone': x.phone.trim(),
+        'area': x.area.trim(),
         'status': status,
         'notes': notes.trim(),
         'active': true,
         'location': fix?.toMap(),
+        'sessionId': session?.id,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      };
+
+  Future<void> createLead(NewStore store,
+          {String status = 'new',
+          String notes = '',
+          GeoFix? fix,
+          DaySession? session}) =>
+      _settle(
+          _col(fsLeads).add(_lead(store, status, notes, fix, session)));
 
   Future<void> updateLead(String id, Map<String, Object?> changes) =>
-      _col(fsLeads)
+      _settle(_col(fsLeads)
           .doc(id)
-          .update({...changes, 'updatedAt': FieldValue.serverTimestamp()});
+          .update({...changes, 'updatedAt': FieldValue.serverTimestamp()}));
 
   /// Manager: hand a lead to another rep of the same business.
   Future<void> reassignLead(String id, Rep to) => _col(fsLeads).doc(id).update({
@@ -247,22 +335,28 @@ class FieldSalesRepository {
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
-  /// Mark own attendance, or (manager) correct a rep's.
-  Future<void> markAttendance(
+  Map<String, Object?> _attendance(
           String repId, String repName, String day, String status) =>
-      _col(fsAttendance).doc('${repId}_$day').set({
+      {
         'salesExecutiveId': repId,
         'salesExecutiveName': repName,
         'dateKey': day,
         'monthKey': day.substring(0, 7),
         'status': status,
-        'note': '',
+        'updatedBy': uid,
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      };
+
+  /// Mark own attendance, or (manager) correct a rep's, on any date. One
+  /// document per rep per day, so every view reads the corrected status.
+  Future<void> markAttendance(
+          String repId, String repName, String day, String status) =>
+      _settle(_col(fsAttendance).doc('${repId}_$day').set(
+          _attendance(repId, repName, day, status), SetOptions(merge: true)));
 
   Future<void> fileExpense(
           String day, String category, double amount, String note) =>
-      _col(fsExpenses).add({
+      _settle(_col(fsExpenses).add({
         'salesExecutiveId': uid,
         'salesExecutiveName': _name,
         'dateKey': day,
@@ -272,7 +366,19 @@ class FieldSalesRepository {
         'note': note.trim(),
         'status': 'pending',
         'createdAt': FieldValue.serverTimestamp(),
-      });
+      }));
+
+  /// Correct a claim that is still pending. (The rules refuse any other.)
+  Future<void> updateExpense(String id, String day, String category,
+          double amount, String note) =>
+      _settle(_col(fsExpenses).doc(id).update({
+        'dateKey': day,
+        'monthKey': day.substring(0, 7),
+        'category': category,
+        'amount': amount,
+        'note': note.trim(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }));
 
   Future<void> deleteExpense(String id) => _col(fsExpenses).doc(id).delete();
 
@@ -286,30 +392,32 @@ class FieldSalesRepository {
       });
 }
 
-/// One GPS fix, or null when location is off, denied or slow. Field work never
-/// blocks on GPS: a visit without a fix is still a visit.
-Future<GeoFix?> currentFix(
-    {Duration timeout = const Duration(seconds: 12)}) async {
-  try {
-    if (!await Geolocator.isLocationServiceEnabled()) return null;
-    var perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied) {
-      perm = await Geolocator.requestPermission();
-    }
-    if (perm == LocationPermission.denied ||
-        perm == LocationPermission.deniedForever) {
-      return null;
-    }
-    final p = await Geolocator.getCurrentPosition(
-      locationSettings:
-          LocationSettings(accuracy: LocationAccuracy.high, timeLimit: timeout),
-    );
-    return GeoFix(p.latitude, p.longitude,
-        p.accuracy.isFinite ? p.accuracy.round() : null);
-  } catch (_) {
-    return null;
-  }
+List<String> _strings(Object? v) => v is List
+    ? [
+        for (final e in v)
+          if (e is String && e.isNotEmpty) e
+      ]
+    : const [];
+
+/// What a rep types about a shop that is not in the system yet.
+class NewStore {
+  const NewStore(
+      {required this.name,
+      this.contactPerson = '',
+      this.phone = '',
+      this.area = ''});
+  final String name;
+  final String contactPerson;
+  final String phone;
+  final String area;
 }
+
+/// Wait for a write, but not forever. Firestore applies it on the phone at once
+/// and uploads it when it can; offline, its future stays pending until then and
+/// would leave the button spinning. A refused write still throws.
+Future<void> _settle(Future<Object?> write) =>
+    write.then<void>((_) {}).timeout(const Duration(seconds: 8),
+        onTimeout: () {});
 
 final fieldSalesRepositoryProvider = Provider<FieldSalesRepository?>((ref) {
   final user = ref.watch(appUserProvider).valueOrNull;
@@ -342,3 +450,77 @@ final fsLeadsProvider = StreamProvider.autoDispose
         Stream.value(const []));
 final fsRepsProvider = FutureProvider.autoDispose<List<Rep>>((ref) async =>
     await ref.watch(fieldSalesRepositoryProvider)?.reps() ?? const []);
+final fsTargetsProvider = StreamProvider.autoDispose
+    .family<Map<String, SalesTarget>, String>((ref, month) =>
+        ref.watch(fieldSalesRepositoryProvider)?.targets(month) ??
+        Stream.value(const {}));
+
+final _districtsProvider = FutureProvider.autoDispose<Map<String, String>>(
+    (ref) async =>
+        await ref.watch(fieldSalesRepositoryProvider)?.retailerDistricts() ??
+        const {});
+
+final _paymentsProvider = FutureProvider.autoDispose
+    .family<Map<String, double>, String>((ref, month) async {
+  final repo = ref.watch(fieldSalesRepositoryProvider);
+  final districts = await ref.watch(_districtsProvider.future);
+  final reps = await ref.watch(fsRepsProvider.future);
+  // Only customers that count for some rep.
+  final wanted = districts.keys.where((id) =>
+      reps.any((r) => repShare(r, districts, {id: 1}) > 0));
+  return await repo?.payments(wanted, month) ?? const {};
+});
+
+/// Achieved in [month], by rep uid: the whole team for an admin or analyst,
+/// only themselves for a rep. Bills are live; payments load once a visit.
+final fsAchievedProvider = Provider.autoDispose
+    .family<AsyncValue<Map<String, SalesAchieved>>, String>((ref, month) {
+  final user = ref.watch(appUserProvider).valueOrNull;
+  if (user == null) return const AsyncValue.loading();
+  final manager = user.can.canViewPayments;
+  final AsyncValue<List<Rep>> reps = manager
+      ? ref.watch(fsRepsProvider)
+      : AsyncValue.data([
+          Rep(user.uid, user.name,
+              assignedRetailers: user.assignedRetailers,
+              assignedDistricts: user.assignedDistricts)
+        ]);
+  final districts = ref.watch(_districtsProvider);
+  final bills = ref.watch(billsProvider);
+  final AsyncValue<Map<String, double>?> payments = manager
+      ? ref.watch(_paymentsProvider(month))
+      : const AsyncValue.data(null);
+  for (final AsyncValue<Object?> v in [reps, districts, bills, payments]) {
+    if (v.hasError && !v.hasValue) {
+      return AsyncValue.error(v.error!, v.stackTrace ?? StackTrace.empty);
+    }
+  }
+  if (!reps.hasValue ||
+      !districts.hasValue ||
+      !bills.hasValue ||
+      !payments.hasValue) {
+    return const AsyncValue.loading();
+  }
+  final invoiced = invoicedByRetailer(bills.value!, month);
+  final paid = payments.value;
+  return AsyncValue.data({
+    for (final r in reps.value!)
+      r.uid: SalesAchieved(
+          invoice: repShare(r, districts.value!, invoiced),
+          payment:
+              paid == null ? null : repShare(r, districts.value!, paid)),
+  });
+});
+
+/// Net sales billed in [month] per customer. Online orders are not a rep's
+/// sales; the web leaves them out too.
+Map<String, double> invoicedByRetailer(Iterable<Bill> bills, String month) {
+  final out = <String, double>{};
+  for (final b in bills) {
+    final id = b.retailerId;
+    if (id == null || b.channel == Channel.online) continue;
+    if (isoDay(b.date).substring(0, 7) != month) continue;
+    out[id] = (out[id] ?? 0) + b.netSales;
+  }
+  return out;
+}

@@ -4,7 +4,9 @@ import 'package:krishidukan_erp/app/navigation.dart';
 import 'package:krishidukan_erp/core/access.dart';
 import 'package:krishidukan_erp/core/roles.dart';
 import 'package:krishidukan_erp/core/tenant_permissions.dart';
+import 'package:krishidukan_erp/features/analytics/models.dart';
 import 'package:krishidukan_erp/features/field_sales/field_sales_models.dart';
+import 'package:krishidukan_erp/features/field_sales/field_sales_repository.dart';
 import 'package:krishidukan_erp/features/subscription/subscription_repository.dart';
 
 void main() {
@@ -113,9 +115,137 @@ void main() {
       ];
       expect(session.path(visits).map((p) => p.lat), [20.0, ...lats]);
     });
+    // 0.001 degrees of latitude is about 111 m.
+    PathPoint north(double m, {int at = 0, bool tracked = false, int accuracy = 15}) =>
+        PathPoint(19.9975 + m / 111195, 73.7898, at, accuracy: accuracy, tracked: tracked);
+    test('a day that starts and ends at one place is 0 km, not 120 m', () {
+      expect(pathDistanceKm([north(0), north(120)]), 0);
+      final drift = [0, 90, -40, 120, 10, 140, -5, 110];
+      expect(
+          pathDistanceKm([
+            for (final (i, m) in drift.indexed)
+              north(m.toDouble(), at: 1 + i * 600000, tracked: i > 0)
+          ]),
+          0);
+    });
+    test('keeps both legs of a real round trip and adds up a slow walk', () {
+      expect(pathDistanceKm([north(0), north(5000), north(80)]), closeTo(9.9, 0.05));
+      expect(
+          pathDistanceKm([
+            for (var i = 0; i <= 20; i++) north(i * 100, at: 1 + i * 90000, tracked: true)
+          ]),
+          2.0);
+    });
+    test('ignores loose fixes and impossible jumps', () {
+      const t = 1800000000000;
+      expect(pathDistanceKm([north(0), north(3000, tracked: true, accuracy: 900), north(0)]), 0);
+      expect(
+          pathDistanceKm([
+            north(0, at: t),
+            north(50000, at: t + 60000, tracked: true),
+            north(20, at: t + 120000)
+          ]),
+          0);
+    });
+    test('each session of a day is measured from its own visits, in order', () {
+      SalesVisit v(String id, String session, double lat, int at) => SalesVisit.fromDoc(id, {
+            'sessionId': session,
+            'location': {'lat': lat, 'lng': 73.7, 'accuracy': 5},
+            'visitedAtMs': at,
+          });
+      final visits = [v('late', 's1', 19.8, 300), v('other', 's2', 15, 250), v('early', 's1', 19.9, 200)];
+      final s1 = DaySession.fromDoc('s1', {
+        'startedAtMs': 100,
+        'startLocation': {'lat': 20.0, 'lng': 73.7, 'accuracy': 5},
+        'distanceKm': 0.1,
+      });
+      expect(s1.stops(visits).map((x) => x.id), ['early', 'late']);
+      expect(s1.distance(visits), closeTo(22.2, 0.05));
+      expect(DaySession.fromDoc('x', {'distanceKm': 7}).distance([]), 7);
+    });
     test('Maps link only with points', () {
       expect(mapsRouteUri([]), isNull);
       expect(mapsRouteUri(const [PathPoint(1, 2, 0), PathPoint(3, 4, 1)]).toString(), contains('/maps/dir/'));
     });
+  });
+
+  test('sales targets: own month first, else last month carried once', () {
+    final nov = {'userId': 'a', 'month': '2026-11', 'invoiceTarget': 100, 'paymentTarget': 80};
+    final dec = {'userId': 'a', 'month': '2026-12', 'invoiceTarget': 250, 'paymentTarget': -5};
+    for (final docs in [[nov, dec], [dec, nov]]) {
+      final t = resolveTargets(docs, '2026-12')['a']!;
+      expect((t.invoice, t.payment, t.carried), (250, 0, false));
+    }
+    expect(resolveTargets([nov], '2026-12')['a']!.carried, isTrue);
+    expect(resolveTargets([nov], '2027-01'), isEmpty);
+    expect(previousMonth('2027-01'), '2026-12');
+    expect(monthEnd('2028-02'), '2028-02-29');
+    expect(monthEnd('2026-12'), '2026-12-31');
+  });
+
+  test('achieved counts assigned retailers and districts, as the web does', () {
+    Bill bill(String? id, double amount, String day, {String? date, bool online = false}) {
+      final d = {'retailerId': id, 'grandTotal': amount, 'invoiceDate': date ?? day, 'createdAt': Timestamp.fromDate(DateTime.parse('${day}T06:00:00Z'))};
+      return online ? Bill.fromOnlineOrder('x', d) : Bill.fromSalesOrder('x', d);
+    }
+
+    final byRetailer = invoicedByRetailer([
+      bill('r1', 1000, '2026-12-01'),
+      bill('r1', 500, '2026-12-31'),
+      bill('r1', 9999, '2026-11-30'),
+      bill('r2', 200, '2026-12-05'),
+      bill('r3', 70, '2026-12-05'),
+      bill('gone', 40, '2026-12-05'),
+      bill(null, 5, '2026-12-05'),
+      bill('r1', 3, '2026-12-05', online: true),
+    ], '2026-12');
+    expect(byRetailer, {'r1': 1500, 'r2': 200, 'r3': 70, 'gone': 40});
+    const districts = {'r1': 'Nashik', 'r2': 'Pune', 'r3': ''};
+    double share(Rep r) => repShare(r, districts, byRetailer);
+    // r1 is both assigned and in the district: counted once.
+    expect(share(const Rep('a', 'A', assignedRetailers: ['r1', 'gone'], assignedDistricts: ['nashik'])), 1500);
+    expect(share(const Rep('b', 'B', assignedDistricts: ['Pune'])), 200);
+    expect(share(const Rep('c', 'C')), 0);
+  });
+
+  test('financial year and month steps', () {
+    expect(financialYear('2026-04'), 'FY 2026-27');
+    expect(financialYear('2027-03'), 'FY 2026-27');
+    expect(financialYear('2099-05'), 'FY 2099-00');
+    expect(nextMonth('2026-12'), '2027-01');
+    expect(nextMonth('2026-09'), '2026-10');
+  });
+
+  test('a report counts a started day even when attendance was not marked', () {
+    final start = DateTime(2026, 12, 1, 9);
+    DaySession day(String key, {DateTime? end}) => DaySession.fromDoc(key, {
+          'dateKey': key,
+          'status': 'closed',
+          'startedAtMs': start.millisecondsSinceEpoch,
+          'endedAtMs': end?.millisecondsSinceEpoch,
+          'distanceKm': 4.2,
+        });
+    SalesVisit visit(String id, String key, String party, String purpose) =>
+        SalesVisit.fromDoc(id, {'dateKey': key, 'partyId': party, 'partyName': party, 'purpose': purpose, 'orderValue': 100});
+    final r = SalesReport(
+      sessions: [day('2026-12-01', end: start.add(const Duration(minutes: 90))), day('2026-12-02')],
+      visits: [
+        visit('1', '2026-12-01', 'r1', 'order'),
+        visit('2', '2026-12-01', 'r2', 'delivery'),
+        visit('3', '2026-12-03', 'r1', 'order'),
+      ],
+      attendance: [
+        for (final (k, s) in [('2026-12-01', 'present'), ('2026-12-03', 'half_day'), ('2026-12-04', 'leave')])
+          SalesAttendance.fromDoc(k, {'dateKey': k, 'status': s}),
+      ],
+      expenses: [
+        for (final (s, a) in [('pending', 50), ('approved', 30), ('rejected', 500)])
+          SalesExpense.fromDoc(s, {'status': s, 'amount': a}),
+      ],
+    );
+    expect((r.visitCount, r.stores, r.daysWorked, r.minutes, r.km), (3, 2, 3, 90, 8.4));
+    expect((r.orders, r.claimed, r.pending), (300, 80, 50));
+    expect(r.byPurpose.entries.first.key, 'order');
+    expect(fmtMinutes(90), '1h 30m');
   });
 }
