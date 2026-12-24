@@ -9,11 +9,13 @@ import {
   endDaySession,
   fetchTodaySession,
   fetchActiveSession,
+  fetchSessionById,
   getTodayIST,
   calculateRoute,
   type DaySession,
 } from "./day-session-service";
-import { fetchTodayVisits, sortVisits } from "./dealers/dealer-visit-service";
+import { fetchTodayVisits, fetchVisitsForDate, sortVisits } from "./dealers/dealer-visit-service";
+import { sessionWaypoints } from "./session-waypoints";
 import DashboardHeader from "../../components/sales/DashboardHeader";
 import DaySummary from "../../components/sales/DaySummary";
 import FeatureCard from "../../components/sales/FeatureCard";
@@ -77,7 +79,8 @@ export default function SalesDashboardPage() {
     setAction('starting');
     setActionError('');
     try {
-      const result = await getUserLocation();
+      // skipCache: fail rather than record an old or default (Pune) position.
+      const result = await getUserLocation({ skipCache: true });
       const id = await startDaySession(user.uid, result.coords);
       // Re-fetch so we have the full session with server timestamps
       await loadSession(user.uid);
@@ -97,21 +100,16 @@ export default function SalesDashboardPage() {
     try {
       // Step 1: capture end location
       setAction('locating');
-      const geoResult = await getUserLocation();
+      const geoResult = await getUserLocation({ skipCache: true });
       const endCoords = geoResult.coords;
 
       // Step 2: build waypoints in canonical order and calculate route
       setAction('calculating');
-      const visits = await fetchTodayVisits(user.uid);
-      const sortedVisits = sortVisits(visits);
-
-      const waypoints: { lat: number; lng: number }[] = [
-        { lat: session.startGeo.latitude, lng: session.startGeo.longitude },
-        ...sortedVisits
-          .filter((v) => v.geo)
-          .map((v) => ({ lat: v.geo!.latitude, lng: v.geo!.longitude })),
-        { lat: endCoords.lat, lng: endCoords.lng },
-      ];
+      // The session's own date: it may be a day the rep forgot to end.
+      const visits = await fetchVisitsForDate(user.uid, session.date);
+      // Read again: the app may have added breadcrumbs since this page loaded.
+      const fresh = (await fetchSessionById(session.id)) ?? session;
+      const waypoints = sessionWaypoints(fresh, sortVisits(visits), endCoords);
 
       let routeResult = null;
       try {

@@ -56,16 +56,19 @@ class DayController extends Notifier<DayState> {
       // Attendance is a convenience, not the point of Start Day: if it fails
       // the session is already open and the rep can mark the day by hand.
       try {
-        await ref
-            .read(attendanceRepositoryProvider)
-            .mark(
-              uid: uid,
-              dateKey: IstDate.today(),
-              status: AttendanceStatus.present,
-              geo: geo,
-              source: 'AUTO',
-              daySessionId: sessionId,
-            );
+        final attendance = ref.read(attendanceRepositoryProvider);
+        final marked = await attendance.today(uid);
+        await attendance.mark(
+          uid: uid,
+          dateKey: IstDate.today(),
+          // A half day already marked stays a half day.
+          status: marked?.status == AttendanceStatus.halfDay
+              ? AttendanceStatus.halfDay
+              : AttendanceStatus.present,
+          geo: geo,
+          source: 'AUTO',
+          daySessionId: sessionId,
+        );
       } catch (_) {}
 
       final tracking = await RouteTracker.ensureRunning(sessionId);
@@ -114,9 +117,15 @@ class DayController extends Notifier<DayState> {
           await ref.read(daySessionRepositoryProvider).byId(session.id) ??
           session;
 
-      final route = await DirectionsService.routeLong(
-        DaySessionRepository.waypointsFor(fresh, ordered, endGeo),
+      final waypoints = DaySessionRepository.waypointsFor(
+        fresh,
+        ordered,
+        endGeo,
       );
+      // A single point means the rep never left it: 0 km, not "unknown".
+      final route = waypoints.length < 2
+          ? const RouteResult(0, null)
+          : await DirectionsService.routeLong(waypoints);
 
       state = const DayState(phase: DayPhase.saving);
       await ref

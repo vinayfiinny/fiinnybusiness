@@ -26,6 +26,8 @@ export type DaySession = {
   totalWorkingMinutes?: number;
   totalDistanceKm?: number;
   encodedPolyline?: string;
+  /** Breadcrumbs recorded by the sales app. */
+  trackPoints?: { lat: number; lng: number; at: number; accuracyM?: number }[];
   createdAt: unknown;
   updatedAt: unknown;
 };
@@ -56,9 +58,17 @@ function mapSession(d: { id: string; data: () => Record<string, unknown> }): Day
     totalWorkingMinutes: typeof data.totalWorkingMinutes === 'number' ? data.totalWorkingMinutes : undefined,
     totalDistanceKm:     typeof data.totalDistanceKm === 'number' ? data.totalDistanceKm : undefined,
     encodedPolyline:     data.encodedPolyline ? String(data.encodedPolyline) : undefined,
+    trackPoints:         mapTrackPoints(data.trackPoints),
     createdAt:           data.createdAt,
     updatedAt:           data.updatedAt,
   };
+}
+
+function mapTrackPoints(raw: unknown): DaySession['trackPoints'] {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.flatMap((p) => (typeof p?.lat === 'number' && typeof p?.lng === 'number' && typeof p?.at?.toMillis === 'function'
+    ? [{ lat: p.lat, lng: p.lng, at: p.at.toMillis() as number, accuracyM: typeof p.acc === 'number' ? p.acc : undefined }]
+    : []));
 }
 
 // ── Route calculation (client-side, single Routes API call) ──────────────────
@@ -73,12 +83,25 @@ export type RouteCalcResult = {
  * Waypoints must be: [startGeo, ...visitGeos (sorted), endGeo]
  * Calls /api/directions which proxies the Google Routes API server-side,
  * with automatic fallback to OSRM if Google is unavailable.
+ * Google allows 25 stops a request, so a long day is routed in legs that share
+ * their boundary point. Encoded polylines cannot be joined, so such a day keeps
+ * its distance and the map draws straight lines between the points.
  */
 export async function calculateRoute(
   waypoints: { lat: number; lng: number }[],
 ): Promise<RouteCalcResult> {
   if (waypoints.length < 2) return { totalDistanceKm: 0 };
+  if (waypoints.length <= MAX_LEG_POINTS) return routeLeg(waypoints);
+  let km = 0;
+  for (let i = 0; i < waypoints.length - 1; i += MAX_LEG_POINTS - 1) {
+    km += (await routeLeg(waypoints.slice(i, i + MAX_LEG_POINTS))).totalDistanceKm;
+  }
+  return { totalDistanceKm: Math.round(km * 100) / 100 };
+}
 
+const MAX_LEG_POINTS = 20;
+
+async function routeLeg(waypoints: { lat: number; lng: number }[]): Promise<RouteCalcResult> {
   const res = await fetch('/api/directions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -74,7 +74,8 @@ export default function DealerForm({ open, initial, onClose, onSubmit }: DealerF
   const handleLocation = async () => {
     setGeoStatus('loading');
     try {
-      const result = await getUserLocation();
+      // skipCache: a shop must never be saved at an old or default position.
+      const result = await getUserLocation({ skipCache: true });
       setForm((f) => ({
         ...f,
         geo: { lat: result.coords.lat, lng: result.coords.lng },

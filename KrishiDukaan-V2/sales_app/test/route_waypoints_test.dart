@@ -56,4 +56,47 @@ void main() {
     final points = DaySessionRepository.waypointsFor(session, [visit], finish);
     expect(points, [origin, first, visitPoint, last, finish]);
   });
+
+  test('one place is 0 km, and another session is not counted again', () {
+    final start = DateTime.utc(2026, 11, 21, 8);
+    const shop = LatLngPoint(12.9716, 77.5946);
+    const drift = LatLngPoint(12.9727, 77.5946); // about 120 m
+    const away = LatLngPoint(13.0000, 77.6200);
+    final session = DaySession(
+      id: 'second',
+      salesExecutiveId: 'rep',
+      date: '2026-11-21',
+      status: SessionStatusValue.active,
+      startGeo: shop,
+      startedAt: start,
+    );
+    DealerVisit visit(String? sessionId, LatLngPoint geo, int minutes) =>
+        DealerVisit(
+          id: '$sessionId$minutes',
+          dealerId: 'dealer',
+          dealerName: 'Shop',
+          salesExecutiveId: 'rep',
+          purpose: 'Pitching',
+          daySessionId: sessionId,
+          geo: geo,
+          visitedAt: start.add(Duration(minutes: minutes)),
+        );
+
+    expect(DaySessionRepository.waypointsFor(session, [], drift), [shop]);
+    expect(
+      DaySessionRepository.waypointsFor(session, [
+        visit('first', away, -120),
+        visit(null, away, -90),
+        visit('second', drift, 5),
+      ], drift),
+      [shop],
+    );
+    // A real round trip still has both legs.
+    expect(
+      DaySessionRepository.waypointsFor(session, [
+        visit('second', away, 30),
+      ], drift),
+      [shop, away, drift],
+    );
+  });
 }

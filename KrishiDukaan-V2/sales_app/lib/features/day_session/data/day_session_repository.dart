@@ -125,11 +125,14 @@ class DaySessionRepository {
   /// Waypoints for the day in the order the rep travelled: start, then visits
   /// and breadcrumbs merged by time, then end.
   ///
-  /// Breadcrumbs with poor accuracy are dropped, as are points within
-  /// [minSeparationM] of the previous one — a rep standing at a shop produces
-  /// a cluster of jittery fixes that would otherwise add phantom detours.
-  /// Visits are always kept (they are the verified stops). With no breadcrumbs
-  /// this degrades to the old start → visits → end route.
+  /// Breadcrumbs with poor accuracy are dropped, as is any point within
+  /// [minSeparationM] of the last counted one: that is GPS drift. This includes
+  /// visits and the end, so a day that starts and ends at one place is a single
+  /// point (0 km) instead of a phantom 120 m. The map pins every visit anyway.
+  ///
+  /// Only this session's visits count: a second session on the same day used to
+  /// include the first one's stops again. Keep in step with sessionWaypoints in
+  /// app/sales/session-waypoints.ts.
   static List<LatLngPoint> waypointsFor(
     DaySession session,
     List<DealerVisit> orderedVisits,
@@ -137,30 +140,33 @@ class DaySessionRepository {
     double maxAccuracyM = 200,
     double minSeparationM = 150,
   }) {
-    final items = <({DateTime at, LatLngPoint p, bool keep})>[
+    final items = <({DateTime at, LatLngPoint p})>[
       for (final t in session.trackPoints)
         if ((t.accuracyM ?? 0) <= maxAccuracyM)
-          (at: t.at, p: t.point, keep: false),
+          (at: t.at, p: t.point),
     ];
     // Visits without a timestamp yet (pending server write) sort by sequence
     // after their predecessor, so default them to the previous visit's time.
-    var prev = session.startedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+    final started =
+        session.startedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+    var prev = started;
     for (final v in orderedVisits) {
-      if (v.geo == null) continue;
       final at = v.visitedAt ?? prev;
+      final own = v.daySessionId == null
+          ? !at.isBefore(started)
+          : v.daySessionId == session.id;
+      if (!own || v.geo == null) continue;
       prev = at;
-      items.add((at: at, p: v.geo!, keep: true));
+      items.add((at: at, p: v.geo!));
     }
     items.sort((a, b) => a.at.compareTo(b.at));
 
     final out = <LatLngPoint>[session.startGeo];
-    for (final it in items) {
-      final far =
-          DirectionsService.haversineKm(out.last, it.p) * 1000 >=
-          minSeparationM;
-      if (it.keep || far) out.add(it.p);
+    for (final p in [...items.map((i) => i.p), endGeo]) {
+      if (DirectionsService.haversineKm(out.last, p) * 1000 >= minSeparationM) {
+        out.add(p);
+      }
     }
-    out.add(endGeo);
     return out;
   }
 }
