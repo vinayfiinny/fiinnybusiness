@@ -9,7 +9,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { getTenantCollection } from '../utils/tenantPath';
 import { useSalesTargets } from '../hooks/useSalesTargets';
 import { NO_TARGET } from '../utils/salesTargets';
-import { FS_COLLECTIONS, monthEnd } from '../services/fieldSalesService';
+import { FS_COLLECTIONS } from '../services/fieldSalesService';
 import { fmtINR } from '../utils/gstCalculator';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -221,8 +221,7 @@ export default function SalesTargetsPage() {
           const visits = await getDocs(query(
             getTenantCollection(db, tenantId, FS_COLLECTIONS.visits),
             where('salesExecutiveId', '==', userId),
-            where('dateKey', '>=', `${selectedMonth}-01`),
-            where('dateKey', '<=', monthEnd(selectedMonth)),
+            where('monthKey', '==', selectedMonth),
           ));
           visits.docs.forEach(v => { pmtTotal += Number(v.data().collectedAmount ?? 0); });
         } else {
