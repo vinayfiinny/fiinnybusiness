@@ -14,9 +14,15 @@ class AuthFailure implements Exception {
 }
 
 class SalesAuthRepository {
-  SalesAuthRepository({FirebaseAuth? auth, FirebaseFirestore? db})
-    : _auth = auth ?? FirebaseAuth.instance,
+  SalesAuthRepository({
+    FirebaseAuth? auth,
+    FirebaseFirestore? db,
+    this.beforeSignOut,
+  }) : _auth = auth ?? FirebaseAuth.instance,
       _db = db ?? FirebaseFirestore.instance;
+
+  /// Told who is signing out while they may still write. Must not throw.
+  final Future<void> Function(String uid)? beforeSignOut;
 
   final FirebaseAuth _auth;
   final FirebaseFirestore _db;
@@ -38,6 +44,8 @@ class SalesAuthRepository {
 
   Future<void> signOut() async {
     await RouteTracker.stop();
+    final uid = _auth.currentUser?.uid;
+    if (uid != null) await beforeSignOut?.call(uid);
     await _auth.signOut();
   }
 

@@ -10,6 +10,7 @@ import { db, storage } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useLiveQuery } from '../hooks/useLiveQuery';
+import { browserClient } from '../utils/appInstalls';
 import {
     SUPPORT_TICKETS_COLLECTION,
     TICKET_CATEGORIES,
@@ -161,6 +162,7 @@ export default function SupportTicketsPage() {
                 userName: userName || currentUser.displayName || currentUser.email?.split('@')[0] || 'Member',
                 userEmail: currentUser.email || '',
                 ...(userRole ? { userRole } : {}),
+                client: browserClient(navigator.userAgent),
                 ...(attachmentUrl ? { attachmentUrl, attachmentName } : {}),
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),

@@ -3,9 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/auth/data/sales_auth_repository.dart';
 import '../../features/auth/data/sales_user.dart';
+import '../services/install_watcher.dart';
 
 final salesAuthRepositoryProvider = Provider<SalesAuthRepository>(
-  (ref) => SalesAuthRepository(),
+  (ref) => SalesAuthRepository(
+    beforeSignOut: (uid) => ref.read(installReporterProvider).signedOut(uid),
+  ),
 );
 
 /// Raw Firebase auth state.

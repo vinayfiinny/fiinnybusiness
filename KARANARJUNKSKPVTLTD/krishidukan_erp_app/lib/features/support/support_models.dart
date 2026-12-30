@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../core/brand.dart';
+import '../../core/install_info.dart';
 import '../../core/parse.dart';
 import '../analytics/models.dart';
 
@@ -122,6 +124,7 @@ Map<String, dynamic> newTicketDoc({
   required String userName,
   required String userEmail,
   required String userRole,
+  InstallInfo? install,
 }) =>
     {
       'subject': subject.trim(),
@@ -135,6 +138,9 @@ Map<String, dynamic> newTicketDoc({
       'userName': userName.isEmpty ? 'Member' : userName,
       'userEmail': userEmail,
       if (userRole.isNotEmpty) 'userRole': userRole,
+      // The build and phone the problem was seen on, kept as they were then.
+      if (install != null)
+        'client': {'app': Brand.appId, ...install.toMap()},
       'createdAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
     };

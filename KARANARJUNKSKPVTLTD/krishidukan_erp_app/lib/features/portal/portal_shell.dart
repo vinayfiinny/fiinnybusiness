@@ -444,6 +444,8 @@ class PortalAccountScreen extends ConsumerWidget {
                     onTap: () => openSupport(context),
                   ),
                   const Divider(height: 1),
+                  const AppVersionTile(),
+                  const Divider(height: 1),
                   ListTile(
                     leading:
                         Icon(Icons.logout_rounded, color: AppColors.critical),

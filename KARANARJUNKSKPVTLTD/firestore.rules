@@ -360,7 +360,10 @@ service cloud.firestore {
         && d.description is string && d.description.trim().size() > 0 && d.description.size() <= 10000
         && d.category is string && d.category.size() <= 60
         && d.priority in ['low', 'medium', 'high', 'urgent']
-        && d.createdAt == request.time;
+        && d.createdAt == request.time
+        // The app build and phone the ticket was raised on, when known.
+        && (!('client' in d) || (d.client is map && d.client.keys().hasOnly(
+          ['app', 'version', 'build', 'commit', 'device', 'os'])));
     }
     match /supportTickets/{ticketId} {
       allow read: if request.auth != null && (
@@ -381,7 +384,43 @@ service cloud.firestore {
       allow update, delete: if request.auth != null && isSuperAdmin();
     }
 
-     // ── Global: Platform audit log (Super Admin action trail) ─────────────────
+     // ── Global: Installed app versions ───────────────────────────────────────
+    // appInstalls/{uid}_{installId}: which build of the ERP app a person has on
+    // each phone, written by the app at most once a day (core/install_info.dart).
+    //   • Read: the Super Admin reads all; a business's admin/analyst reads their
+    //     own business's people (the query filters by tenantId).
+    //   • Write: a person writes only their own phones, in their own business.
+    function installText(v) { return v is string && v.size() <= 120; }
+    function validAppInstall(d, docId) {
+      return d.keys().hasOnly(['userId', 'userName', 'userEmail', 'role', 'searchName',
+          'searchBusiness', 'tenantId', 'businessName', 'installId', 'app', 'release', 'version', 'build', 'commit',
+          'device', 'os', 'firstSeenAt', 'lastSeenAt', 'signedOutAt', 'expireAt'])
+        && docId == d.userId + '_' + d.installId
+        && d.installId is string && d.installId.matches('^[0-9a-f-]{36}$')
+        && d.userId == request.auth.uid
+        && d.app is string && d.app.matches('^erp-[a-z]{1,20}$')
+        && d.version is string && d.version.size() <= 20
+        && d.build is int && d.build > 0
+        && d.release is string && d.release.size() <= 60 && d.release.split('[|]')[0] == d.app
+        && d.lastSeenAt == request.time
+        && d.expireAt is timestamp
+        && d.expireAt > request.time + duration.value(90, 'd')
+        && d.expireAt < request.time + duration.value(365, 'd')
+        && (d.get('signedOutAt', null) == null || d.signedOutAt == request.time)
+        && installText(d.get('commit', '')) && installText(d.get('device', '')) && installText(d.get('os', ''))
+        && installText(d.get('role', '')) && installText(d.get('userName', '')) && installText(d.get('userEmail', ''))
+        && installText(d.get('businessName', '')) && installText(d.get('searchBusiness', '')) && installText(d.get('searchName', ''))
+        && getUserData() != null && d.tenantId == getUserData().tenantId;
+    }
+    match /appInstalls/{docId} {
+      allow read: if request.auth != null && (
+        isSuperAdmin() || (isAdminOrAnalyst() && resource.data.tenantId == getUserData().tenantId));
+      allow create, update: if request.auth != null && validAppInstall(request.resource.data, docId);
+      // Old records are deleted by the TTL policy on expireAt.
+      allow delete: if false;
+    }
+
+    // ── Global: Platform audit log (Super Admin action trail) ─────────────────
     // Append-only record of privileged Super Admin actions in the platform console
     // (/super-admin). Deliberately separate from the tenant-scoped /auditLogs
     // (business-level, readable by any master admin) so this trail is

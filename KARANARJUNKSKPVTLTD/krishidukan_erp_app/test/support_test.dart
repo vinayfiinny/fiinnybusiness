@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:krishidukan_erp/app/theme.dart';
+import 'package:krishidukan_erp/core/install_info.dart';
+import 'package:krishidukan_erp/features/auth/install_watcher.dart';
 import 'package:krishidukan_erp/features/support/support_models.dart';
 import 'package:krishidukan_erp/features/support/support_repository.dart';
 import 'package:krishidukan_erp/features/support/support_screen.dart';
@@ -12,12 +14,15 @@ class _Repo implements SupportRepository {
   _Repo([this.answer]);
   final Future<bool> Function()? answer;
   final sent = <(String, String, String, String)>[];
+  final installs = <InstallInfo?>[];
   @override
   Future<bool> create(
       {required String subject,
       required String category,
       required String description,
-      required String priority}) {
+      required String priority,
+      InstallInfo? install}) {
+    installs.add(install);
     sent.add((subject, category, description, priority));
     return answer?.call() ?? Future.value(true);
   }
@@ -25,6 +30,14 @@ class _Repo implements SupportRepository {
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
+
+const _phone = InstallInfo(
+    installId: '0f8fad5b-d9cb-469f-a165-70867728950e',
+    version: '2.1.4',
+    build: 142,
+    device: 'Samsung SM-A125F',
+    os: 'Android 13',
+    commit: 'a1b2c3d4');
 
 final _tickets = [
   SupportTicket(
@@ -53,6 +66,7 @@ Widget _app(Widget home,
         supportRepositoryProvider.overrideWithValue(repo ?? _Repo()),
         myTicketsProvider
             .overrideWith((ref) => tickets ?? Stream.value(_tickets)),
+        installInfoProvider.overrideWith((ref) async => _phone),
       ],
       child: MaterialApp(theme: buildTheme(), home: home),
     );
@@ -94,6 +108,30 @@ void main() {
     expect(d.containsKey('adminResponse'), isFalse);
     expect(d['createdAt'], isNotNull);
     expect(ticketCategories, contains(fieldSalesCategory));
+  });
+
+  test('a ticket keeps the build and phone it was raised on', () {
+    Map<String, dynamic> doc(InstallInfo? install) => newTicketDoc(
+        subject: 'GPS',
+        category: 'Other',
+        description: 'x',
+        priority: 'low',
+        tenantId: 't',
+        businessName: 'T',
+        userId: 'u',
+        userName: 'U',
+        userEmail: '',
+        userRole: 'sales',
+        install: install);
+    expect(doc(_phone)['client'], {
+      'app': 'erp-karanarjun',
+      'version': '2.1.4',
+      'build': 142,
+      'commit': 'a1b2c3d4',
+      'device': 'Samsung SM-A125F',
+      'os': 'Android 13',
+    });
+    expect(doc(null).containsKey('client'), isFalse);
   });
 
   test('unknown or missing values never break the list', () {
@@ -174,6 +212,7 @@ void main() {
         'medium'
       )
     ]);
+    expect(repo.installs.single, _phone);
     // Back on the list of tickets, with the form gone.
     expect(find.text('Support tickets'), findsOneWidget);
     expect(find.byType(NewTicketScreen), findsNothing);

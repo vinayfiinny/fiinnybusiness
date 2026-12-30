@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -8,6 +9,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_config.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/router/app_router.dart';
+import '../../../core/services/install_watcher.dart';
 import '../../../core/widgets/state_views.dart';
 
 final _appVersionProvider = FutureProvider<String>((ref) async {
@@ -22,6 +24,8 @@ class ProfileScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(currentSalesUserProvider);
     final version = ref.watch(_appVersionProvider).value ?? '—';
+    // App, build, phone and Android version, for support.
+    final details = ref.watch(installInfoProvider).value?.describe('Sales app');
 
     return Scaffold(
       appBar: AppBar(
@@ -112,7 +116,14 @@ class ProfileScreen extends ConsumerWidget {
                   title: 'Email support',
                   subtitle: AppConfig.supportEmail,
                   onTap: () => launchUrl(
-                    Uri(scheme: 'mailto', path: AppConfig.supportEmail),
+                    Uri(
+                      scheme: 'mailto',
+                      path: AppConfig.supportEmail,
+                      query: details == null
+                          ? null
+                          : 'subject=${Uri.encodeComponent('Sales app support')}'
+                                '&body=${Uri.encodeComponent('\n\n—\n$details')}',
+                    ),
                     mode: LaunchMode.externalApplication,
                   ),
                 ),
@@ -137,7 +148,22 @@ class ProfileScreen extends ConsumerWidget {
             child: _Row(
               icon: Icons.info_outline_rounded,
               title: 'Version',
-              subtitle: version,
+              subtitle: details == null
+                  ? version
+                  : '$version\nTap to copy the details for support',
+              onTap: details == null
+                  ? null
+                  : () async {
+                      await Clipboard.setData(ClipboardData(text: details));
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Version details copied. Paste them in your message to support.',
+                          ),
+                        ),
+                      );
+                    },
             ),
           ),
 

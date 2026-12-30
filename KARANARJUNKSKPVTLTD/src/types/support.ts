@@ -4,6 +4,8 @@
 // messages, finance and audit-log data. Identity fields (tenantId, business,
 // user) are captured automatically at creation and are never user-editable.
 
+import type { TicketClient } from '../utils/appInstalls';
+
 // Root-level Firestore collection holding every support ticket.
 export const SUPPORT_TICKETS_COLLECTION = 'supportTickets';
 
@@ -33,6 +35,8 @@ export interface SupportTicket {
     // Creator's role id (users/{uid}.role) at the time of raising, verified by
     // firestore.rules on create. Absent on tickets raised before it was captured.
     userRole?: string;
+    // App build and phone (or browser) it was raised on. Absent on older tickets.
+    client?: TicketClient;
     // ── Admin-managed fields (written only by the Super Admin) ──
     status: TicketStatus;
     adminResponse?: string;

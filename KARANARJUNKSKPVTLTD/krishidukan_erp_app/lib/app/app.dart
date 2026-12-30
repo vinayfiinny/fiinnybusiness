@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/access.dart';
 import '../features/auth/auth_repository.dart';
+import '../features/auth/install_watcher.dart';
 import '../features/auth/login_screen.dart';
 import '../features/portal/portal_shell.dart';
 import '../features/settings/theme_provider.dart';
@@ -31,9 +32,11 @@ class KrishiDukanErpApp extends ConsumerWidget {
       // Screens read AppColors.* directly, and const subtrees don't rebuild
       // on their own — keying on the variant remounts the app so every screen
       // picks up the new palette. Only happens on a deliberate theme switch.
-      home: KeyedSubtree(
-        key: ValueKey(variant),
-        child: const _Root(),
+      home: InstallWatcher(
+        child: KeyedSubtree(
+          key: ValueKey(variant),
+          child: const _Root(),
+        ),
       ),
     );
   }

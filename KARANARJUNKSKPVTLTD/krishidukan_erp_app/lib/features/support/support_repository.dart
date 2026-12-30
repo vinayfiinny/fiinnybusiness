@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/install_info.dart';
 import '../auth/auth_repository.dart';
 import 'support_models.dart';
 
@@ -30,6 +31,7 @@ class SupportRepository {
     required String category,
     required String description,
     required String priority,
+    InstallInfo? install,
   }) =>
       _db
           .collection(ticketsCollection)
@@ -44,6 +46,7 @@ class SupportRepository {
             userName: _user.name,
             userEmail: _user.email,
             userRole: _user.role,
+            install: install,
           ))
           .then((_) => true)
           .timeout(const Duration(seconds: 10), onTimeout: () => false);

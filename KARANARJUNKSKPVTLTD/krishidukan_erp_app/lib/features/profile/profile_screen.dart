@@ -130,6 +130,11 @@ class ProfileScreen extends ConsumerWidget {
                   ],
                 ),
               ),
+              const SizedBox(height: 12),
+              const AppCard(
+                padding: EdgeInsets.zero,
+                child: AppVersionTile(),
+              ),
               const SizedBox(height: 20),
               Center(
                 child: Text(

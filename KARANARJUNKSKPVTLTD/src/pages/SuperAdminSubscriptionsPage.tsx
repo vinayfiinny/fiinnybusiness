@@ -3,7 +3,7 @@ import {
     ShieldCheck, Save, Layers, Building2, RefreshCw, Check, Info, ArrowLeft, Loader2, LayoutDashboard,
     LayoutGrid, Pencil, X, Calendar, CreditCard, Plus, Trash2, Tag, Eye, ArrowRight,
     Search, ArrowDown, ArrowUp, Filter, Briefcase, ExternalLink, LifeBuoy, MessageSquare, Paperclip, Mail,
-    ChevronDown, ChevronRight, Percent, Power, ScrollText,
+    ChevronDown, ChevronRight, Percent, Power, ScrollText, Smartphone,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { collection, getDocs, getDoc, doc, setDoc, addDoc, deleteDoc, serverTimestamp, query, orderBy, writeBatch } from 'firebase/firestore';
@@ -67,6 +67,9 @@ import {
 import { logPlatformAudit } from '../utils/platformAuditLog';
 import { functionUrl } from '../utils/functionsUrl';
 import AuditLogsSection from '../components/AuditLogsSection';
+import AppVersionsSection from '../components/AppVersionsSection';
+import { UserPhones } from '../components/InstallBits';
+import { clientLabel } from '../utils/appInstalls';
 
 // Plans shown in the catalogue, in tier order. Derived from the shared pricing
 // catalogue (single source of truth) so ordering never drifts from /pricing.
@@ -224,7 +227,7 @@ interface SaasPaymentRow {
     createdAt?: unknown;
 }
 
-type Section = 'overview' | 'businesses' | 'plans' | 'promotions' | 'payments' | 'careers' | 'support' | 'audit-logs';
+type Section = 'overview' | 'businesses' | 'plans' | 'promotions' | 'payments' | 'careers' | 'support' | 'app-versions' | 'audit-logs';
 
 // Every section is addressable via a stable hash (/super-admin#<id>). Adding a
 // future section only requires appending an entry here.
@@ -236,6 +239,7 @@ const SIDEBAR_SECTIONS: { id: Section; label: string; icon: typeof LayoutGrid }[
     { id: 'payments',   label: 'Payments',   icon: CreditCard },
     { id: 'careers',    label: 'Careers',    icon: Briefcase },
     { id: 'support',    label: 'Support',    icon: LifeBuoy },
+    { id: 'app-versions', label: 'App Versions', icon: Smartphone },
     { id: 'audit-logs', label: 'Audit Logs', icon: ScrollText },
 ];
 
@@ -2027,6 +2031,8 @@ export default function SuperAdminSubscriptionsPage() {
                     </>
                 )}
 
+                {section === 'app-versions' && <AppVersionsSection />}
+
                 {section === 'audit-logs' && <AuditLogsSection />}
             </div>
 
@@ -2953,12 +2959,24 @@ function SupportTicketModal({
                     <div>
                         <div style={jobFieldLabel}>Raised by</div>
                         <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.9rem' }}>{ticket.userName}</div>
-                        {ticket.userRole && <div className="text-xs">{BUILT_IN_ROLE_LABELS[ticket.userRole] ?? 'Custom role'}</div>}
+                        {ticket.userRole && <div className="av-muted">{BUILT_IN_ROLE_LABELS[ticket.userRole] ?? 'Custom role'}</div>}
                         {ticket.userEmail && <a href={`mailto:${ticket.userEmail}`} style={{ fontSize: '0.78rem', color: 'var(--primary-light)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                             <Mail size={12} /> {ticket.userEmail}
                         </a>}
                     </div>
                 </div>
+
+                <div className="av-block">
+                    <div style={jobFieldLabel}>Raised on</div>
+                    <div>{clientLabel(ticket.client) || 'Not recorded on this ticket.'}</div>
+                    {ticket.client?.commit && <span className="av-muted">Build {ticket.client.commit}</span>}
+                </div>
+                {ticket.userId && (
+                    <div className="av-block">
+                        <div style={jobFieldLabel}>Their phones now</div>
+                        <UserPhones userId={ticket.userId} />
+                    </div>
+                )}
 
                 {/* User-supplied query (read-only) */}
                 <div style={{ marginBottom: '1.25rem' }}>

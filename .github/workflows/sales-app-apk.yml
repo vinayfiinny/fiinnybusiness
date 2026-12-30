@@ -66,8 +66,14 @@ jobs:
           flutter analyze
           flutter test
 
+      # Every build gets its own number (100 + the run number) and carries its
+      # commit. Support reads both in the admin's App updates page; two builds
+      # must never look the same.
       - name: Build release APK
-        run: flutter build apk --release
+        run: |
+          flutter build apk --release \
+            --build-number "$((100 + GITHUB_RUN_NUMBER))" \
+            --dart-define="GIT_SHA=${GITHUB_SHA::8}"
 
       - uses: actions/upload-artifact@v4
         with:

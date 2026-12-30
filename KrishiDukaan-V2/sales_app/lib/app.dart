@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/router/app_router.dart';
+import 'core/services/install_watcher.dart';
 import 'core/theme/app_theme.dart';
 import 'features/day_session/providers/day_session_providers.dart';
 
@@ -50,7 +51,7 @@ class _KrishiDukaanSalesAppState extends ConsumerState<KrishiDukaanSalesApp>
         ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.25);
         return MediaQuery(
           data: MediaQuery.of(context).copyWith(textScaler: scale),
-          child: child!,
+          child: InstallWatcher(child: child!),
         );
       },
     );

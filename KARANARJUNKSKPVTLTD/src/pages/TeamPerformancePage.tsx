@@ -19,6 +19,7 @@ import { useSalesTargets } from '../hooks/useSalesTargets';
 import { repCustomerIds } from '../utils/salesAchieved';
 import { NO_TARGET } from '../utils/salesTargets';
 import { fmtINR } from '../utils/gstCalculator';
+import './SalesTargets.css';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function toYM(d: Date) {
@@ -363,7 +364,7 @@ export default function TeamPerformancePage() {
         </div>
 
         {failed ? (
-          <div className="glass-panel text-center p-8" role="alert">{t('fieldSales.achievedFailed')}</div>
+          <div className="glass-panel st-failed" role="alert">{t('fieldSales.achievedFailed')}</div>
         ) : loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '5rem' }}>
             <Loader2 size={36} className="animate-spin" style={{ color: 'var(--text-tertiary)' }} />

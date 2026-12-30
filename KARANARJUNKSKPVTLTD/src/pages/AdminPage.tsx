@@ -6,6 +6,8 @@ import { firebaseConfig, db } from '../firebase';
 import { getTenantCollection } from '../utils/tenantPath';
 import { functionUrl } from '../utils/functionsUrl';
 import { logAudit } from '../utils/auditLog';
+import { APP_INSTALLS_COLLECTION, byLastSeen, installState, versionLabel, type AppInstall } from '../utils/appInstalls';
+import '../components/AppVersionsSection.css';
 import { Shield, ShieldAlert, UserCog, UserPlus, Loader2, Mail, Lock, User as UserIcon, Edit2, Trash2, X, Save, Store, Factory, Trash, KeyRound, Eye, EyeOff, AlertCircle, Search } from 'lucide-react';
 import RecentlyDeletedPage from './RecentlyDeletedPage';
 import { useAuth } from '../contexts/AuthContext';
@@ -27,6 +29,8 @@ export default function AdminPage() {
     const [selfDocId, setSelfDocId] = useState<string | null>(null);
 
     const [staffSearch, setStaffSearch] = useState('');
+    // Phones each person uses the app on, by uid. Extra information only.
+    const [phones, setPhones] = useState<Record<string, AppInstall[]>>({});
 
     // Create User States
     const [showCreateForm, setShowCreateForm] = useState(false);
@@ -121,10 +125,23 @@ export default function AdminPage() {
             } catch (e) { console.error(e); }
         };
 
+        const fetchPhones = async () => {
+            if (!tenantId) return;
+            try {
+                const snap = await getDocs(query(collection(db, APP_INSTALLS_COLLECTION), where('tenantId', '==', tenantId)));
+                const byUser: Record<string, AppInstall[]> = {};
+                snap.docs.map(d => ({ ...d.data(), id: d.id }) as AppInstall).sort(byLastSeen)
+                    .filter(i => installState(i) === 'active')
+                    .forEach(i => { (byUser[i.userId] ??= []).push(i); });
+                setPhones(byUser);
+            } catch { /* the staff list works without it */ }
+        };
+
         const hasAccess = userRole === 'admin' || (userRole !== null && permissions[userRole]?.['admin'] === true);
         if (hasAccess) {
             fetchUsers();
             fetchLinked();
+            fetchPhones();
         } else {
             setLoading(false);
         }
@@ -990,6 +1007,11 @@ export default function AdminPage() {
                                                     {t('admin.you')}
                                                 </span>
                                             )}
+                                            {(phones[user.id] ?? []).map(i => (
+                                                <div key={i.id} className="av-muted av-phone-line" title={t('admin.app_version_hint')}>
+                                                    {t('admin.app_version', { version: versionLabel(i), phone: i.device || i.os })}
+                                                </div>
+                                            ))}
                                         </td>
 
                                         {/* Email */}

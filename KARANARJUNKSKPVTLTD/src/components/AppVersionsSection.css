@@ -1,0 +1,30 @@
+.av-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1.25rem; }
+.av-title { margin: 0; font-size: 1.35rem; font-weight: 800; color: var(--text-primary); }
+.av-sub { margin: 0.25rem 0 0; font-size: 0.88rem; color: var(--text-secondary); max-width: 62ch; }
+.av-btn { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; }
+.av-versions { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0.75rem; margin-bottom: 1.25rem; }
+.av-version { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.85rem 1rem; border: 1px solid var(--surface-border); border-radius: 12px; background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
+.av-version:hover { border-color: var(--primary-light); }
+.av-version:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+.av-version.is-active { border-color: var(--primary-light); background: hsla(152, 60%, 40%, 0.08); }
+.av-version-top { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.av-strong { font-weight: 700; color: var(--text-primary); }
+.av-count { font-size: 1.2rem; font-weight: 800; }
+.av-muted { font-size: 0.76rem; color: var(--text-tertiary); }
+.av-badge { display: inline-block; padding: 0.12rem 0.55rem; border-radius: 999px; font-size: 0.7rem; font-weight: 600; white-space: nowrap; background: var(--surface-border); color: var(--text-secondary); }
+.av-badge--good { background: hsla(152, 60%, 40%, 0.15); color: hsl(152, 55%, 38%); }
+.av-badge--warn { background: hsla(38, 92%, 50%, 0.15); color: hsl(38, 80%, 40%); }
+.av-search { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; padding: 0.9rem 1.1rem; margin-bottom: 1.25rem; }
+.av-search .input-field { flex: 1 1 240px; max-width: 380px; margin: 0; }
+.av-table-wrap { overflow-x: auto; }
+.av-table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 0.86rem; }
+.av-table th { padding: 0.7rem 1.1rem; text-align: left; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-tertiary); }
+.av-table td { padding: 0.75rem 1.1rem; vertical-align: top; color: var(--text-secondary); }
+.av-table tbody tr { border-top: 1px solid var(--surface-border); }
+.av-person { padding: 0; border: none; background: none; font: inherit; font-weight: 600; color: var(--text-primary); text-align: left; cursor: pointer; }
+.av-person:hover { color: var(--primary-light); text-decoration: underline; }
+.av-empty { padding: 2.5rem 1rem; text-align: center; color: var(--text-tertiary); }
+.av-more { display: flex; justify-content: center; padding: 1rem; }
+.av-phones { display: flex; flex-direction: column; gap: 0.4rem; margin: 0; padding: 0; list-style: none; font-size: 0.85rem; color: var(--text-secondary); }
+.av-block { margin-bottom: 1.25rem; font-size: 0.88rem; color: var(--text-secondary); }
+td .av-phone-line { font-weight: 400; }

@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/theme.dart';
+import '../../core/brand.dart';
 import '../../widgets/form_bits.dart';
 import '../../widgets/ui.dart';
+import '../auth/install_watcher.dart';
 import 'support_models.dart';
 import 'support_repository.dart';
 
@@ -33,6 +36,29 @@ Color _priorityColor(String p) => switch (p) {
       'high' => AppColors.warning,
       _ => AppColors.inkDim,
     };
+
+/// "App version" in the account screens. Tapping copies what support needs.
+class AppVersionTile extends ConsumerWidget {
+  const AppVersionTile({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final info = ref.watch(installInfoProvider).valueOrNull;
+    if (info == null) return const SizedBox.shrink();
+    return ListTile(
+      leading: Icon(Icons.info_outline_rounded, color: AppColors.inkDim),
+      title: Text('App version ${info.label}', style: AppText.body),
+      subtitle:
+          Text('Tap to copy the details for support', style: AppText.small),
+      onTap: () async {
+        await Clipboard.setData(ClipboardData(text: info.describe(Brand.name)));
+        if (context.mounted) {
+          showInfo(context, 'Copied. Paste it in your message to support.');
+        }
+      },
+    );
+  }
+}
 
 String _when(SupportTicket t) => t.createdAt == null
     ? 'Just now'
@@ -231,7 +257,9 @@ class _NewTicketScreenState extends ConsumerState<NewTicketScreen> {
     }
     setState(() => _saving = true);
     try {
+      final install = await ref.read(installInfoProvider.future);
       final sent = await repo.create(
+        install: install,
         subject: _subject.text,
         category: _category,
         description: _description.text,
@@ -333,7 +361,7 @@ class _NewTicketScreenState extends ConsumerState<NewTicketScreen> {
             ),
             const SizedBox(height: 10),
             Text(
-              'Your name, role and business are sent with it. To attach a photo or file, raise the ticket on the web.',
+              'Your name, role, business, app version and phone model are sent with it. To attach a photo or file, raise the ticket on the web.',
               style: AppText.label,
             ),
             const SizedBox(height: 16),

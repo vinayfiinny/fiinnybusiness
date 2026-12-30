@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../core/roles.dart';
+import 'install_watcher.dart';
 
 final firebaseAuthProvider = Provider((_) => FirebaseAuth.instance);
 final firestoreProvider = Provider((_) => FirebaseFirestore.instance);
@@ -119,8 +120,11 @@ String resolveLoginEmail(String input) {
 }
 
 class AuthRepository {
-  AuthRepository(this._auth);
+  AuthRepository(this._auth, {this.beforeSignOut});
   final FirebaseAuth _auth;
+
+  /// Told who is signing out while they may still write. Must not throw.
+  final Future<void> Function(String uid)? beforeSignOut;
 
   Future<void> signInWithEmail(String emailOrUsername, String password) =>
       _auth.signInWithEmailAndPassword(
@@ -147,6 +151,8 @@ class AuthRepository {
   /// session is best-effort: it throws where the plugin isn't configured (web
   /// without a client ID), which would otherwise strand the user signed in.
   Future<void> signOut() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid != null) await beforeSignOut?.call(uid);
     await _auth.signOut();
     try {
       await GoogleSignIn().signOut();
@@ -157,4 +163,6 @@ class AuthRepository {
 }
 
 final authRepositoryProvider =
-    Provider((ref) => AuthRepository(ref.watch(firebaseAuthProvider)));
+    Provider((ref) => AuthRepository(ref.watch(firebaseAuthProvider),
+        beforeSignOut: (uid) =>
+            ref.read(installReporterProvider).signedOut(uid)));

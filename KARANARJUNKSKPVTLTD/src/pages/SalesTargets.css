@@ -1,0 +1,4 @@
+.st-note { margin: 1rem auto 0; max-width: 62ch; text-align: center; font-size: 0.85rem; color: var(--text-secondary); }
+.st-note--top { margin: 0 auto 1.25rem; }
+.st-note--error { color: var(--danger); }
+.st-failed { padding: 2rem; text-align: center; color: var(--danger); }

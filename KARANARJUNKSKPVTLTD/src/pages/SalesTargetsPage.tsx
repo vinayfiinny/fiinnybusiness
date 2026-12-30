@@ -13,6 +13,7 @@ import { repCustomerIds, sumFor } from '../utils/salesAchieved';
 import { NO_TARGET } from '../utils/salesTargets';
 import { FS_COLLECTIONS } from '../services/fieldSalesService';
 import { fmtINR } from '../utils/gstCalculator';
+import './SalesTargets.css';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function toYM(d: Date) {
@@ -231,7 +232,7 @@ export default function SalesTargetsPage() {
         </div>
 
         {carriedFrom && (
-          <p className="text-center mb-4">{t('fieldSales.targetCarried', { month: fmtMonth(carriedFrom) })}</p>
+          <p className="st-note st-note--top">{t('fieldSales.targetCarried', { month: fmtMonth(carriedFrom) })}</p>
         )}
 
         {/* Cards */}
@@ -252,11 +253,11 @@ export default function SalesTargetsPage() {
           />
         </div>
 
-        {failed && <p className="text-center mt-4" role="alert">{t('fieldSales.achievedFailed')}</p>}
+        {failed && <p className="st-note st-note--error" role="alert">{t('fieldSales.achievedFailed')}</p>}
         {!achieved.invoicesLoading && !failed && customers.size === 0 && (
-          <p className="text-center mt-4">{t('fieldSales.noCustomersAssigned')}</p>
+          <p className="st-note">{t('fieldSales.noCustomersAssigned')}</p>
         )}
-        <p className="text-center mt-4">{t(ownVisitsOnly ? 'fieldSales.paymentFromVisits' : 'fieldSales.targetsHow')}</p>
+        <p className="st-note">{t(ownVisitsOnly ? 'fieldSales.paymentFromVisits' : 'fieldSales.targetsHow')}</p>
 
         {/* Motivational footer */}
         <div style={{ textAlign: 'center', marginTop: '2rem', color: 'var(--text-tertiary)', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}>

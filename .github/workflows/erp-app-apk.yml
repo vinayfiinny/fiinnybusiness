@@ -104,12 +104,18 @@ jobs:
           flutter analyze
           flutter test --flavor "$BRAND"
 
+      # Every build gets its own number (100 + the run number, so always above the
+      # 7 the early builds had) and carries its commit. Support reads both in
+      # Super Admin -> App Versions; two builds must never look the same.
       - name: Build Android release
         run: |
+          set -- --release --flavor "$BRAND" \
+            --build-number "$((100 + GITHUB_RUN_NUMBER))" \
+            --dart-define="GIT_SHA=${GITHUB_SHA::8}"
           if [ "$ARTIFACT" = aab ]; then
-            flutter build appbundle --release --flavor "$BRAND"
+            flutter build appbundle "$@"
           else
-            flutter build apk --release --flavor "$BRAND"
+            flutter build apk "$@"
           fi
 
       - uses: actions/upload-artifact@v4

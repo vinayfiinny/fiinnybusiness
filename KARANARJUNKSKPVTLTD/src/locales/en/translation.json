@@ -339,6 +339,8 @@
     "terms": "Terms"
   },
   "admin": {
+    "app_version": "App {{version}} · {{phone}}",
+    "app_version_hint": "App version on this phone, used in the last 30 days.",
     "title": "Admin Dashboard",
     "description": "Manage system users and their access roles.",
     "create_user_button": "Create New User",

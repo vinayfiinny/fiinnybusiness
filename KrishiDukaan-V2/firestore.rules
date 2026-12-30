@@ -1581,6 +1581,38 @@ service cloud.firestore {
       allow read: if isAdmin();
     }
 
+    // ─── appInstalls/{uid}_{installId} — installed app versions ──────────────
+    // Which build a person has on each phone, written by the app at most once a
+    // day (sales_app core/services/install_info.dart). People write only their
+    // own phones; the admin's App updates page reads them.
+    function installText(v) { return v is string && v.size() <= 120; }
+    function validAppInstall(d, docId) {
+      return d.keys().hasOnly(['userId', 'userName', 'userEmail', 'role', 'searchName',
+          'userPhone', 'installId', 'app', 'release', 'version', 'build', 'commit',
+          'device', 'os', 'firstSeenAt', 'lastSeenAt', 'signedOutAt', 'expireAt'])
+        && docId == d.userId + '_' + d.installId
+        && d.installId is string && d.installId.matches('^[0-9a-f-]{36}$')
+        && d.userId == request.auth.uid
+        && d.app is string && d.app.matches('^kd-[a-z]{1,20}$')
+        && d.version is string && d.version.size() <= 20
+        && d.build is int && d.build > 0
+        && d.release is string && d.release.size() <= 60 && d.release.split('[|]')[0] == d.app
+        && d.lastSeenAt == request.time
+        && d.expireAt is timestamp
+        && d.expireAt > request.time + duration.value(90, 'd')
+        && d.expireAt < request.time + duration.value(365, 'd')
+        && (d.get('signedOutAt', null) == null || d.signedOutAt == request.time)
+        && installText(d.get('commit', '')) && installText(d.get('device', '')) && installText(d.get('os', ''))
+        && installText(d.get('role', '')) && installText(d.get('userName', '')) && installText(d.get('userEmail', ''))
+        && installText(d.get('userPhone', '')) && installText(d.get('searchName', ''));
+    }
+    match /appInstalls/{docId} {
+      allow read: if isAdmin() || teamHas('appVersion');
+      allow create, update: if isAuthed() && validAppInstall(request.resource.data, docId);
+      // Old records are deleted by the TTL policy on expireAt.
+      allow delete: if false;
+    }
+
     match /appVersion/{vId} {
       allow read: if true;
       allow write: if isAdmin() || teamHas('appVersion');
