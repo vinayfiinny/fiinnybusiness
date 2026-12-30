@@ -6,7 +6,7 @@ import {
     ChevronDown, ChevronRight, Percent, Power, ScrollText,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { collection, getDocs, doc, setDoc, addDoc, deleteDoc, serverTimestamp, query, orderBy, writeBatch } from 'firebase/firestore';
+import { collection, getDocs, getDoc, doc, setDoc, addDoc, deleteDoc, serverTimestamp, query, orderBy, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -47,6 +47,7 @@ import {
     SUPPORT_TICKETS_COLLECTION,
     TICKET_STATUS_OPTIONS,
     TICKET_PRIORITY_OPTIONS,
+    BUILT_IN_ROLE_LABELS,
     type SupportTicket,
     type TicketStatus,
     type TicketPriority,
@@ -262,6 +263,75 @@ const TICKET_FILTER_OPTIONS: { value: TicketStatus | 'all'; label: string }[] = 
     { value: 'closed',      label: 'Closed' },
 ];
 
+// Resolved role of a ticket's creator. `fromProfile` marks an older ticket with
+// no recorded role, resolved from the creator's current users/{uid} profile.
+interface TicketRoleInfo { label: string; fromProfile: boolean }
+
+// Resolve the creator role of each ticket (keyed by ticket id; null = unknown).
+//  1. ticket.userRole — captured at creation and verified against the creator's
+//     users doc by firestore.rules, so it is the role they held when raising it.
+//  2. Older tickets without it: the creator's users/{userId} profile, trusted
+//     ONLY while that profile still belongs to the ticket's tenant.
+//  3. Otherwise unknown — never guessed from name, email or subject.
+// Custom role ids ('role_<ts>') are labelled from the tenant's
+// settings/customRoles doc. Every lookup is best-effort: a failure leaves that
+// ticket unknown instead of breaking the ticket list.
+async function resolveTicketRoles(rows: SupportTicket[]): Promise<Record<string, TicketRoleInfo | null>> {
+    const profiles = new Map<string, { role?: string; tenantId?: string } | null>();
+    const legacyUids = [...new Set(rows.filter(t => !t.userRole && t.userId).map(t => t.userId))];
+    await Promise.all(legacyUids.map(async uid => {
+        try {
+            const snap = await getDoc(doc(db, 'users', uid));
+            profiles.set(uid, snap.exists() ? snap.data() as { role?: string; tenantId?: string } : null);
+        } catch {
+            profiles.set(uid, null);
+        }
+    }));
+
+    const roleIds = new Map<string, { roleId: string; fromProfile: boolean }>();
+    for (const t of rows) {
+        if (t.userRole) {
+            roleIds.set(t.id, { roleId: t.userRole, fromProfile: false });
+            continue;
+        }
+        const p = t.userId ? profiles.get(t.userId) : null;
+        if (p?.role && p.tenantId && p.tenantId === t.tenantId) {
+            roleIds.set(t.id, { roleId: p.role, fromProfile: true });
+        }
+    }
+
+    // Custom role labels, one settings read per tenant that needs it. The master
+    // tenant's settings live at the root and are not Super-Admin-readable.
+    const customLabels = new Map<string, string>(); // `${tenantId}/${roleId}` → label
+    const customTenants = [...new Set(rows
+        .filter(t => { const r = roleIds.get(t.id); return r && !BUILT_IN_ROLE_LABELS[r.roleId]; })
+        .map(t => t.tenantId)
+        .filter(tid => tid && tid !== 'master'))];
+    await Promise.all(customTenants.map(async tid => {
+        try {
+            const snap = await getDoc(doc(db, 'tenants', tid, 'settings', 'customRoles'));
+            const roles = snap.exists() ? (snap.data().roles as { id?: string; label?: string }[] | undefined) : undefined;
+            (Array.isArray(roles) ? roles : []).forEach(r => {
+                if (r?.id && r.label) customLabels.set(`${tid}/${r.id}`, r.label);
+            });
+        } catch {
+            // Fall back to the generic "Custom role" label below.
+        }
+    }));
+
+    const out: Record<string, TicketRoleInfo | null> = {};
+    for (const t of rows) {
+        const r = roleIds.get(t.id);
+        out[t.id] = r
+            ? {
+                label: BUILT_IN_ROLE_LABELS[r.roleId] ?? customLabels.get(`${t.tenantId}/${r.roleId}`) ?? 'Custom role',
+                fromProfile: r.fromProfile,
+            }
+            : null;
+    }
+    return out;
+}
+
 // Compact colour map for a job opening's lifecycle status badge.
 const JOB_STATUS_BADGE: Record<JobStatus, { bg: string; fg: string; label: string }> = {
     published: { bg: 'hsla(152,60%,40%,0.15)', fg: 'hsl(152,55%,38%)',      label: 'Published' },
@@ -450,6 +520,10 @@ export default function SuperAdminSubscriptionsPage() {
     // Ticket open in the detail modal (null = closed).
     const [selectedTicket, setSelectedTicket] = useState<SupportTicket | null>(null);
     const [savingTicket, setSavingTicket] = useState(false);
+    // Creator role per ticket id: absent = still resolving, null = unknown.
+    const [ticketRoles, setTicketRoles] = useState<Record<string, TicketRoleInfo | null>>({});
+    // Ignores role results from an older load when Refresh is clicked again.
+    const ticketRolesReq = useRef(0);
 
     // ── SaaS payments ledger state ──
     const [payments, setPayments] = useState<SaasPaymentRow[]>([]);
@@ -565,7 +639,14 @@ export default function SuperAdminSubscriptionsPage() {
         setTicketsError(false);
         try {
             const snap = await getDocs(query(collection(db, SUPPORT_TICKETS_COLLECTION), orderBy('createdAt', 'desc')));
-            setTickets(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<SupportTicket, 'id'>) })));
+            const rows = snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<SupportTicket, 'id'>) }));
+            setTickets(rows);
+            // Resolve creator roles in the background; the table renders meanwhile.
+            const req = ++ticketRolesReq.current;
+            setTicketRoles({});
+            resolveTicketRoles(rows)
+                .then(roles => { if (req === ticketRolesReq.current) setTicketRoles(roles); })
+                .catch(() => { if (req === ticketRolesReq.current) setTicketRoles(Object.fromEntries(rows.map(t => [t.id, null]))); });
         } catch {
             setTicketsError(true);
             showToast('Failed to load support tickets.', 'error');
@@ -1119,7 +1200,7 @@ export default function SuperAdminSubscriptionsPage() {
         return tickets.filter(tk => {
             if (ticketFilter !== 'all' && tk.status !== ticketFilter) return false;
             if (q) {
-                const hay = `${tk.subject} ${tk.businessName} ${tk.userName} ${tk.userEmail} ${tk.category}`.toLowerCase();
+                const hay = `${tk.subject} ${tk.businessName} ${tk.userName} ${tk.userEmail} ${tk.category} ${ticketRoles[tk.id]?.label ?? ''}`.toLowerCase();
                 if (!hay.includes(q)) return false;
             }
             return true;
@@ -1862,12 +1943,13 @@ export default function SuperAdminSubscriptionsPage() {
                             ) : visibleTickets.length === 0 ? (
                                 <div style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-tertiary)' }}>No tickets match the current filter or search.</div>
                             ) : (
-                                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.86rem', minWidth: '940px' }}>
+                                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.86rem', minWidth: '1040px' }}>
                                     <thead>
                                         <tr style={{ textAlign: 'left', color: 'var(--text-tertiary)', fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                                             <th style={thStyle}>Subject</th>
                                             <th style={thStyle}>Business</th>
                                             <th style={thStyle}>User</th>
+                                            <th style={thStyle}>Role</th>
                                             <th style={thStyle}>Priority</th>
                                             <th style={thStyle}>Status</th>
                                             <th style={thStyle}>Created</th>
@@ -1894,7 +1976,28 @@ export default function SuperAdminSubscriptionsPage() {
                                                     </td>
                                                     <td style={{ ...tdStyle, color: 'var(--text-secondary)' }}>
                                                         <div>{tk.userName}</div>
-                                                        <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>{[tk.userRole, tk.userEmail].filter(Boolean).join(' · ')}</div>
+                                                        <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>{tk.userEmail}</div>
+                                                    </td>
+                                                    <td style={{ ...tdStyle, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                                                        {(() => {
+                                                            const role = ticketRoles[tk.id];
+                                                            if (role === undefined) return <span style={{ color: 'var(--text-tertiary)' }}>…</span>;
+                                                            if (role === null) {
+                                                                return (
+                                                                    <span title="The role was not recorded on this older ticket and the creator's profile could not be matched to this business."
+                                                                        style={{ color: 'var(--text-tertiary)', fontStyle: 'italic' }}>Unknown</span>
+                                                                );
+                                                            }
+                                                            return (
+                                                                <>
+                                                                    <span style={{ ...badgeBase, background: 'var(--surface-border)', color: 'var(--text-primary)' }}>{role.label}</span>
+                                                                    {role.fromProfile && (
+                                                                        <div title="Older ticket with no recorded role: showing the creator's current role from their profile."
+                                                                            style={{ fontSize: '0.68rem', color: 'var(--text-tertiary)', marginTop: '0.2rem' }}>current profile</div>
+                                                                    )}
+                                                                </>
+                                                            );
+                                                        })()}
                                                     </td>
                                                     <td style={tdStyle}><span style={{ ...badgeBase, background: pr.bg, color: pr.fg }}>{pr.label}</span></td>
                                                     <td style={tdStyle}><span style={{ ...badgeBase, background: st.bg, color: st.fg }}>{st.label}</span></td>
@@ -2850,7 +2953,7 @@ function SupportTicketModal({
                     <div>
                         <div style={jobFieldLabel}>Raised by</div>
                         <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.9rem' }}>{ticket.userName}</div>
-                        {ticket.userRole && <div className="text-xs">{ticket.userRole}</div>}
+                        {ticket.userRole && <div className="text-xs">{BUILT_IN_ROLE_LABELS[ticket.userRole] ?? 'Custom role'}</div>}
                         {ticket.userEmail && <a href={`mailto:${ticket.userEmail}`} style={{ fontSize: '0.78rem', color: 'var(--primary-light)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                             <Mail size={12} /> {ticket.userEmail}
                         </a>}

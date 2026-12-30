@@ -986,7 +986,8 @@ export default function SupplierLedgerDetailPage() {
 
   return (
     <>
-    <div className="animate-fade-in" style={{ maxWidth: '980px', margin: '0 auto', padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+    {/* Full width like Worklist / Reports: the shell's .main-content--full gives the side padding. */}
+    <div className="animate-fade-in" style={{ width: '100%', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
 
       {/* Back + title bar */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
@@ -1027,7 +1028,8 @@ export default function SupplierLedgerDetailPage() {
       </div>
 
       {/* Outstanding strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${(supplier.totalDebitNotes ?? 0) > 0 ? 4 : 3}, 1fr)`, gap: '1rem' }}>
+      {/* auto-fit: one row of 3–4 tiles on desktop, wraps on phones instead of squeezing the amounts. */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '1rem' }}>
         {[
           { label: 'Total Invoiced', value: supplier.totalInvoiced ?? 0, color: '#ff9800' },
           { label: 'Total Paid', value: supplier.totalPaid ?? 0, color: 'var(--primary-light)' },

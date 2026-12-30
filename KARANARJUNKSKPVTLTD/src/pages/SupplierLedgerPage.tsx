@@ -1,9 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Building2, Plus, Loader2,
   IndianRupee, Package, Truck, ChevronRight, ChevronDown, Link2, Search, X, Bell, FileText,
-  BarChart3, Download, AlertTriangle,
+  BarChart3, Download, AlertTriangle, FileSpreadsheet, FileType, Info, Layers,
 } from 'lucide-react';
 import { useHashTab } from '../hooks/useHashTab';
 import { getDocs } from 'firebase/firestore';
@@ -12,7 +12,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useFeaturePermissions } from '../hooks/useFeaturePermissions';
 import { getTenantCollection } from '../utils/tenantPath';
 import SupplierFormModal from '../components/SupplierFormModal';
-import BillExportFilters, { type PartyOption } from '../components/BillExportFilters';
+import BillExportFilters, { FilterLabel, Seg, type PartyOption } from '../components/BillExportFilters';
 import {
   type BillFilterState, defaultBillFilters, hasActiveBillFilters, inPeriod, matchesGst, matchesParty,
   partyKey, normalizeGstin, gstinStatus, formatIsoDate, periodLabel, periodSlug,
@@ -24,6 +24,30 @@ import type { PaymentFilter } from '../components/BillExportFilters';
 import { exportBillsZip } from '../utils/caExport';
 import { fetchInvoiceBranding } from '../services/invoiceTemplateService';
 import { logAudit } from '../utils/auditLog';
+import {
+  buildSupplierReport, matchesReportSearch, totalSupplierReport, REPORT_STATUS_LABEL,
+  type SupplierReportRow,
+} from '../utils/supplierReport';
+import { downloadSupplierReport, type SupplierReportExportFormat } from '../utils/supplierReportExport';
+import type { SupplierPO, SupplierPayment } from '../utils/supplierAnalytics';
+
+type LedgerPO = SupplierPO & { id: string; deleted?: boolean };
+type LedgerPayment = SupplierPayment & {
+  id: string; deleted?: boolean; paymentDate?: string;
+  linkedInvoiceId?: string | null; linkedInvoiceType?: 'po' | 'invoice' | null;
+};
+type ReportTypeFilter = 'all' | 'suppliers' | 'transporters';
+type ReportOverdueFilter = 'all' | 'overdue' | 'none';
+type ReportSortCol = 'name' | 'bills' | 'invoiced' | 'paid' | 'debitNotes' | 'closing' | 'lastPayment' | 'overdue';
+
+const REPORT_EXPORT_OPTIONS: { format: SupplierReportExportFormat; label: string; Icon: typeof FileText }[] = [
+  { format: 'pdf', label: 'PDF', Icon: FileText },
+  { format: 'excel', label: 'Excel (.xlsx)', Icon: FileSpreadsheet },
+  { format: 'csv', label: 'CSV', Icon: FileType },
+];
+
+/** Amounts in full, to the paisa (₹3,194.50), as in the exports. */
+const fmtInrFull = (n: number) => `${n < 0 ? '−' : ''}₹${Math.abs(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 interface InvoiceHit {
   invoiceId: string;
@@ -159,12 +183,16 @@ export default function SupplierLedgerPage() {
   const [exportProgress, setExportProgress] = useState<{ done: number; total: number } | null>(null);
   const [billPayFilter, setBillPayFilter] = useState<PaymentFilter>('all');
 
-  // Paid status per bill: supplier payments settle linked bills first, then oldest dues
-  // (POs + bills) first — the same totals the supplier ledger's outstanding uses.
-  const [billPaid, setBillPaid] = useState<Map<string, BillPaidInfo> | null>(null);
+  // POs, supplier payments and debit notes — read when the Invoices or Reports tab
+  // opens (both need them), and again each time one of them is reopened.
+  // debitNotes is null when they could not be read.
+  const needsLedgerDocs = activeTab === 'payments' || activeTab === 'reports';
+  const [ledgerDocs, setLedgerDocs] = useState<{ purchaseOrders: LedgerPO[]; payments: LedgerPayment[]; debitNotes: SupplierDebitNote[] | null } | null>(null);
+  const [ledgerDocsFailed, setLedgerDocsFailed] = useState(false);
   useEffect(() => {
-    if (!tenantId || activeTab !== 'payments' || suppliers.length === 0) return;
+    if (!tenantId || !needsLedgerDocs) return;
     let cancelled = false;
+    setLedgerDocsFailed(false);
     Promise.all([
       getDocs(getTenantCollection(db, tenantId, 'purchaseOrders')),
       getDocs(getTenantCollection(db, tenantId, 'supplierPayments')),
@@ -173,19 +201,30 @@ export default function SupplierLedgerPage() {
       getDocs(getTenantCollection(db, tenantId, 'supplierDebitNotes')).catch(() => null),
     ]).then(([poSnap, pmSnap, dnSnap]) => {
       if (cancelled) return;
-      const debitNotes = (dnSnap?.docs ?? []).map(d => {
-        const n = d.data() as SupplierDebitNote;
-        return { id: d.id, supplierId: n.supplierId, supplierName: n.supplierName, amount: n.totalAmount ?? 0, deleted: n.deleted, linkedInvoiceId: n.purchaseInvoiceId ?? null, linkedInvoiceType: 'invoice' as const };
+      setLedgerDocs({
+        purchaseOrders: poSnap.docs.map(d => ({ id: d.id, ...d.data() } as LedgerPO)),
+        payments: pmSnap.docs.map(d => ({ id: d.id, ...d.data() } as LedgerPayment)),
+        debitNotes: dnSnap ? dnSnap.docs.map(d => ({ id: d.id, ...d.data() } as SupplierDebitNote)) : null,
       });
-      setBillPaid(allocateSupplierPayments({
-        suppliers,
-        purchaseOrders: poSnap.docs.map(d => ({ id: d.id, ...d.data() })),
-        payments: [...pmSnap.docs.map(d => ({ id: d.id, ...d.data() })), ...debitNotes],
-        invoices: allInvoices,
-      }));
-    }).catch(e => console.error('Bill paid-status load failed', e));
+    }).catch(e => {
+      console.error('Supplier ledger records load failed', e);
+      if (!cancelled) setLedgerDocsFailed(true);
+    });
     return () => { cancelled = true; };
-  }, [tenantId, activeTab, suppliers, allInvoices]);
+  }, [tenantId, needsLedgerDocs]);
+
+  // Paid status per bill: supplier payments settle linked bills first, then oldest dues
+  // (POs + bills) first — the same totals the supplier ledger's outstanding uses.
+  const billPaid = useMemo<Map<string, BillPaidInfo> | null>(() => {
+    if (!ledgerDocs || suppliers.length === 0) return null;
+    const debitNotes = (ledgerDocs.debitNotes ?? []).map(n => ({ id: n.id, supplierId: n.supplierId, supplierName: n.supplierName, amount: n.totalAmount ?? 0, deleted: n.deleted, linkedInvoiceId: n.purchaseInvoiceId ?? null, linkedInvoiceType: 'invoice' as const }));
+    return allocateSupplierPayments({
+      suppliers,
+      purchaseOrders: ledgerDocs.purchaseOrders,
+      payments: [...ledgerDocs.payments, ...debitNotes],
+      invoices: allInvoices,
+    });
+  }, [ledgerDocs, suppliers, allInvoices]);
   const isBillPaid = (inv: { id: string }) => !!billPaid?.get(inv.id)?.fullyPaid;
 
   const supplierGstin = useMemo(() => {
@@ -413,8 +452,179 @@ export default function SupplierLedgerPage() {
 
   const todayStr = new Date().toISOString().slice(0, 10);
 
+  // ── Reports tab ──
+  // One row per supplier from the records themselves (utils/supplierReport), with
+  // the supplier detail page's formulas — so a row always agrees with that page.
+  const [reportSearch, setReportSearch] = useState('');
+  const [reportFilters, setReportFilters] = useState<BillFilterState>(defaultBillFilters);
+  const [reportPay, setReportPay] = useState<PaymentFilter>('all');
+  const [reportType, setReportType] = useState<ReportTypeFilter>('all');
+  const [reportOverdue, setReportOverdue] = useState<ReportOverdueFilter>('all');
+  const [reportSort, setReportSort] = useState<{ col: ReportSortCol; dir: 'asc' | 'desc' }>({ col: 'closing', dir: 'desc' });
+  const [reportMenuOpen, setReportMenuOpen] = useState(false);
+  const [reportExporting, setReportExporting] = useState(false);
+  const reportExportingRef = useRef(false); // blocks a second click before React re-renders
+  const reportMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!reportMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => { if (!reportMenuRef.current?.contains(e.target as Node)) setReportMenuOpen(false); };
+    const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') setReportMenuOpen(false); };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [reportMenuOpen]);
+
+  const report = useMemo(() => {
+    if (activeTab !== 'reports' || !ledgerDocs) return null;
+    return buildSupplierReport({
+      suppliers,
+      purchaseOrders: ledgerDocs.purchaseOrders,
+      invoices: allInvoices,
+      payments: ledgerDocs.payments,
+      debitNotes: ledgerDocs.debitNotes,
+      reminders: upcomingReminders,
+      billPaid,
+      period: reportFilters,
+      today: todayStr,
+    });
+  }, [activeTab, ledgerDocs, suppliers, allInvoices, upcomingReminders, billPaid, reportFilters, todayStr]);
+
+  const reportWithPeriod = reportFilters.periodMode !== 'all' && periodLabel(reportFilters) !== 'All dates';
+
+  /** Every report filter; `skip` leaves one out so its own chip counts stay meaningful. */
+  const reportPasses = (r: SupplierReportRow, skip?: 'gst' | 'pay' | 'overdue') =>
+    r.hasActivity
+    && matchesParty(r.name, reportFilters)
+    && (reportType === 'all' || r.isTransporter === (reportType === 'transporters'))
+    && matchesReportSearch(r, reportSearch)
+    && (skip === 'gst' || matchesGst(r.gstin, reportFilters.gst))
+    && (skip === 'pay' || reportPay === 'all' || (reportPay === 'pending' ? r.status === 'due' : r.status !== 'due'))
+    && (skip === 'overdue' || reportOverdue === 'all' || (reportOverdue === 'overdue' ? r.overdueReminders > 0 : r.overdueReminders === 0));
+
+  const reportRows = useMemo(() => {
+    if (!report) return [];
+    const val = (r: SupplierReportRow): number | string => {
+      switch (reportSort.col) {
+        case 'name': return r.name.toLowerCase();
+        case 'bills': return r.poCount + r.billCount;
+        case 'invoiced': return r.invoiced;
+        case 'paid': return r.paid;
+        case 'debitNotes': return r.debitNotes;
+        case 'closing': return r.closing;
+        case 'lastPayment': return r.lastPaymentDate ?? '';
+        case 'overdue': return r.overdueAmount * 1000 + r.overdueReminders;
+      }
+    };
+    return report.rows.filter(r => reportPasses(r)).sort((a, b) => {
+      const va = val(a), vb = val(b);
+      const diff = typeof va === 'string' ? va.localeCompare(vb as string) : va - (vb as number);
+      return (reportSort.dir === 'asc' ? diff : -diff) || a.name.localeCompare(b.name);
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report, reportFilters, reportType, reportSearch, reportPay, reportOverdue, reportSort]);
+
+  const reportTotals = useMemo(() => totalSupplierReport(reportRows), [reportRows]);
+
+  const reportCounts = useMemo(() => {
+    const rows = report?.rows ?? [];
+    const gstBase = rows.filter(r => reportPasses(r, 'gst'));
+    const payBase = rows.filter(r => reportPasses(r, 'pay'));
+    const odBase = rows.filter(r => reportPasses(r, 'overdue'));
+    const withG = gstBase.filter(r => matchesGst(r.gstin, 'with')).length;
+    const due = payBase.filter(r => r.status === 'due').length;
+    const od = odBase.filter(r => r.overdueReminders > 0).length;
+    return {
+      gst: { with: withG, without: gstBase.length - withG },
+      pay: { paid: payBase.length - due, pending: due },
+      overdue: { overdue: od, none: odBase.length - od },
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report, reportFilters, reportType, reportSearch, reportPay, reportOverdue]);
+
+  /** Rows in scope before search/filters narrow them, for "x of y". */
+  const reportScopeCount = report ? report.rows.filter(r => r.hasActivity).length : 0;
+
+  const reportPartyOptions = useMemo<PartyOption[]>(() => {
+    const m = new Map<string, PartyOption>();
+    (report?.rows ?? []).forEach(r => {
+      const k = partyKey(r.name);
+      const cur = m.get(k);
+      if (cur) cur.count += r.poCount + r.billCount;
+      else m.set(k, { key: k, label: r.name.trim(), count: r.poCount + r.billCount });
+    });
+    return [...m.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }, [report]);
+
+  const reportFiltersActive = hasActiveBillFilters(reportFilters) || reportPay !== 'all' || reportType !== 'all'
+    || reportOverdue !== 'all' || !!reportSearch.trim();
+
+  const clearReportFilters = () => {
+    setReportFilters(f => ({ ...defaultBillFilters(), month: f.month }));
+    setReportPay('all');
+    setReportType('all');
+    setReportOverdue('all');
+    setReportSearch('');
+  };
+
+  const reportSortBy = (col: ReportSortCol) => setReportSort(s =>
+    s.col === col ? { col, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: col === 'name' ? 'asc' : 'desc' });
+
+  /** Active filters, worded for the PDF heading (describes state only). */
+  const reportFilterSummary = () => [
+    reportWithPeriod ? `Period: ${periodLabel(reportFilters)}` : '',
+    reportFilters.parties.length ? `Supplier: ${reportPartyOptions.filter(p => reportFilters.parties.includes(p.key)).map(p => p.label).join(', ')}` : '',
+    reportType !== 'all' ? `Type: ${reportType === 'transporters' ? 'Transporters' : 'Suppliers'}` : '',
+    reportFilters.gst === 'with' ? 'With GSTIN' : reportFilters.gst === 'without' ? 'No GSTIN' : '',
+    reportPay === 'paid' ? 'Payment: Fully paid' : reportPay === 'pending' ? 'Payment: Not fully paid' : '',
+    reportOverdue === 'overdue' ? 'Overdue reminders only' : reportOverdue === 'none' ? 'No overdue reminders' : '',
+    reportSearch.trim() ? `Search: "${reportSearch.trim()}"` : '',
+  ].filter(Boolean).join(' · ');
+
+  const exportReport = async (format: SupplierReportExportFormat) => {
+    setReportMenuOpen(false);
+    if (reportExportingRef.current) return;
+    if (reportRows.length === 0) { alert('No suppliers to export with the current search and filters.'); return; }
+    reportExportingRef.current = true;
+    setReportExporting(true);
+    const filters = reportFilterSummary();
+    try {
+      await new Promise(resolve => setTimeout(resolve, 0)); // let the spinner paint
+      await downloadSupplierReport(format, {
+        rows: reportRows, totals: reportTotals, withPeriod: reportWithPeriod,
+        periodLabel: periodLabel(reportFilters), filters,
+      });
+      logAudit({ db, tenantId: tenantId!, userId: currentUser?.uid || '', userName: userName || currentUser?.email || 'Unknown', userRole: userRole || 'unknown', module: 'Supplier Ledger', action: 'Export', entityName: `${reportRows.length} supplier(s)`, description: `Exported the supplier report (${format.toUpperCase()}) · ${reportRows.length} row(s) · ${periodLabel(reportFilters)}${filters ? ` · ${filters}` : ''}` });
+    } catch (e) {
+      console.error('Supplier report export failed', e);
+      alert('Export failed. Please try again.');
+    } finally {
+      reportExportingRef.current = false;
+      setReportExporting(false);
+    }
+  };
+
+  const reportTh = (col: ReportSortCol | null, label: string, align: 'left' | 'right' = 'right'): React.ReactNode => (
+    <th
+      onClick={col ? () => reportSortBy(col) : undefined}
+      aria-sort={col && reportSort.col === col ? (reportSort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
+      style={{
+        padding: '0.6rem 0.75rem', fontWeight: 700, fontSize: '0.71rem', textTransform: 'uppercase', letterSpacing: '0.05em',
+        whiteSpace: 'nowrap', textAlign: align, userSelect: 'none', cursor: col ? 'pointer' : 'default',
+        color: col && reportSort.col === col ? 'var(--primary-light)' : 'var(--text-tertiary)',
+        background: 'var(--surface-raised)', borderBottom: '2px solid var(--surface-border)',
+        ...(align === 'left' ? { paddingLeft: '1rem' } : {}),
+      }}>
+      {label}{col && reportSort.col === col ? (reportSort.dir === 'asc' ? ' ↑' : ' ↓') : ''}
+    </th>
+  );
+
   return (
-    <div className="animate-fade-in" style={{ maxWidth: '1400px', margin: '0 auto', padding: '1.5rem' }}>
+    // Full width like Worklist / Reports: the shell's .main-content--full gives the side padding.
+    <div className="animate-fade-in" style={{ width: '100%', minWidth: 0 }}>
 
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '1rem' }}>
@@ -955,45 +1165,225 @@ export default function SupplierLedgerPage() {
       {activeAllowed && activeTab === 'reports' && (
         <div>
           <h2 style={{ fontSize: '1.1rem', fontWeight: 700, margin: '0 0 1rem' }}>Supplier Reports</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+
+          {/* Summary cards — follow the search and filters below */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
             {[
-              { label: 'Total Suppliers', value: suppliers.filter(s => s.supplierType !== 'Transporter').length, color: 'var(--primary-light)', icon: <Building2 size={18} /> },
-              { label: 'Transporters', value: suppliers.filter(s => s.supplierType === 'Transporter').length, color: '#8b5cf6', icon: <Truck size={18} /> },
-              { label: 'Overdue Reminders', value: upcomingReminders.filter(r => r.reminderDate < todayStr).length, color: '#ef4444', icon: <Bell size={18} /> },
-              { label: 'Total Invoices', value: allInvoices.length, color: '#f59e0b', icon: <FileText size={18} /> },
+              { label: 'Total Suppliers', value: reportTotals.suppliers, color: 'var(--primary-light)', icon: <Building2 size={18} />, hint: 'Suppliers in the report (transporters counted separately)' },
+              { label: 'Transporters', value: reportTotals.transporters, color: '#8b5cf6', icon: <Truck size={18} />, hint: 'Transporters in the report' },
+              { label: 'Overdue Reminders', value: reportTotals.overdueReminders, color: '#ef4444', icon: <Bell size={18} />, hint: 'Open payment reminders whose reminder date has passed' },
+              { label: 'Total Invoices', value: reportTotals.billCount, color: '#f59e0b', icon: <FileText size={18} />, hint: reportWithPeriod ? 'Supplier bills dated in the period' : 'Supplier bills on record (deleted ones left out)' },
             ].map(c => (
-              <div key={c.label} className="glass-panel" style={{ padding: '1.2rem', borderRadius: '12px' }}>
+              <div key={c.label} className="glass-panel" title={c.hint} style={{ padding: '1.2rem', borderRadius: '12px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: c.color, marginBottom: '0.5rem' }}>
                   {c.icon}
                   <span style={{ fontSize: '0.78rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{c.label}</span>
                 </div>
-                <div style={{ fontSize: '1.75rem', fontWeight: 700, color: c.color }}>{c.value}</div>
+                <div style={{ fontSize: '1.75rem', fontWeight: 700, color: c.color }}>{report ? c.value : '…'}</div>
               </div>
             ))}
           </div>
-          <div className="glass-panel" style={{ borderRadius: '12px', overflow: 'hidden' }}>
-            <div style={{ padding: '1rem 1.25rem', borderBottom: '1px solid var(--surface-border)', fontWeight: 700, fontSize: '0.9rem' }}>Top Suppliers by Outstanding</div>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                <tbody>
-                  {[...suppliers].sort((a, b) => b.outstandingBalance - a.outstandingBalance).slice(0, 10).map((sup, i) => (
-                    <tr key={sup.id} style={{ borderTop: i > 0 ? '1px solid var(--surface-border)' : undefined, cursor: 'pointer' }}
-                      onClick={() => navigate(`/supplier-ledger/${sup.id}`)}
-                      onMouseEnter={e => (e.currentTarget.style.background = 'hsla(152,60%,40%,0.06)')}
-                      onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
-                      <td style={{ padding: '0.6rem 0.75rem' }}>
-                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{sup.name}</div>
-                        {sup.supplierType === 'Transporter' && <div style={{ fontSize: '0.7rem', color: '#8b5cf6' }}>Transporter</div>}
-                      </td>
-                      <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Invoiced: {fmtInr(sup.totalInvoiced ?? 0)}</td>
-                      <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', color: '#10b981' }}>Paid: {fmtInr(sup.totalPaid ?? 0)}</td>
-                      <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 700, color: sup.outstandingBalance > 0 ? '#ff4d4f' : '#10b981' }}>{fmtInr(sup.outstandingBalance)}</td>
-                    </tr>
+
+          {/* Search + filters + export */}
+          <div className="glass-panel sr-toolbar" style={{ padding: '1rem 1.25rem', marginBottom: '1rem', borderRadius: '12px', display: 'flex', gap: '0.75rem 1rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 260px', position: 'relative', minWidth: 0 }}>
+              <Search size={16} style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)', pointerEvents: 'none' }} />
+              <input type="text" className="input-field" value={reportSearch} onChange={e => setReportSearch(e.target.value)}
+                placeholder="Search supplier name, mobile, email, GSTIN or address…" aria-label="Search suppliers"
+                style={{ paddingLeft: '2.2rem', paddingRight: '2.2rem', margin: 0, height: '38px' }} />
+              {reportSearch && (
+                <button type="button" className="sr-search-clear" onClick={() => setReportSearch('')} title="Clear search" aria-label="Clear search">
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+            {reportFiltersActive && (
+              <button type="button" className="sr-reset" onClick={clearReportFilters} style={{ marginLeft: 0 }} title="Clear search and every filter">
+                <X size={14} /> Clear all
+              </button>
+            )}
+            <span aria-live="polite" style={{ color: 'var(--text-tertiary)', fontSize: '0.82rem', marginLeft: 'auto', whiteSpace: 'nowrap' }}>
+              {!report ? 'Loading…' : reportRows.length !== reportScopeCount
+                ? `${reportRows.length} of ${reportScopeCount} suppliers`
+                : `${reportRows.length} supplier${reportRows.length === 1 ? '' : 's'}`}
+            </span>
+            <div ref={reportMenuRef} className="sr-export-anchor">
+              <button type="button" className="sr-export-btn sr-export-btn--outline" style={{ height: '36px' }}
+                onClick={() => setReportMenuOpen(open => !open)}
+                disabled={reportExporting || !report || reportRows.length === 0}
+                title={!report ? 'Loading the report…' : reportRows.length === 0 ? 'No suppliers to export with the current search and filters' : 'Download the report shown, in this order, as PDF, Excel or CSV'}
+                aria-haspopup="menu" aria-expanded={reportMenuOpen}>
+                {reportExporting
+                  ? <><Loader2 size={15} className="animate-spin" /> Exporting…</>
+                  : <><Download size={15} /> Export <span className="sr-export-sep" aria-hidden="true" /> <ChevronDown size={15} className="sr-export-chevron" /></>}
+              </button>
+              {reportMenuOpen && reportRows.length > 0 && (
+                <div role="menu" className="sr-export-menu">
+                  <div className="sr-export-menu-head">{reportRows.length} supplier{reportRows.length === 1 ? '' : 's'}</div>
+                  {REPORT_EXPORT_OPTIONS.map(({ format, label, Icon }) => (
+                    <button key={format} type="button" role="menuitem" className="sr-export-option" onClick={() => exportReport(format)}>
+                      <span className="sr-export-option-icon" data-format={format}><Icon size={16} /></span>
+                      <span className="sr-export-option-label">{label}</span>
+                    </button>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              )}
+            </div>
+            <div style={{ flexBasis: '100%', borderTop: '1px solid var(--surface-border)', paddingTop: '0.85rem' }}>
+              <BillExportFilters value={reportFilters} onChange={setReportFilters} partyOptions={reportPartyOptions} partyNoun="Supplier"
+                gstCounts={report ? reportCounts.gst : undefined}
+                payment={reportPay} onPaymentChange={setReportPay} paymentCounts={report ? reportCounts.pay : undefined}>
+                <FilterLabel inline><Layers size={13} /> Type</FilterLabel>
+                <Seg options={[['all', 'All'], ['suppliers', 'Suppliers'], ['transporters', 'Transporters']]} value={reportType} onPick={setReportType} />
+                <FilterLabel inline><Bell size={13} /> Reminders</FilterLabel>
+                <Seg
+                  options={[['all', 'All'], ['overdue', report ? `Overdue (${reportCounts.overdue.overdue})` : 'Overdue'], ['none', report ? `None overdue (${reportCounts.overdue.none})` : 'None overdue']]}
+                  value={reportOverdue} onPick={setReportOverdue} />
+              </BillExportFilters>
+              {report && (
+                <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.4rem 1.25rem', flexWrap: 'wrap', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                  <span><strong style={{ color: 'var(--text-primary)' }}>{reportRows.length}</strong> supplier{reportRows.length === 1 ? '' : 's'} · {periodLabel(reportFilters)}</span>
+                  {reportWithPeriod && <span>Opening <strong style={{ color: 'var(--text-primary)' }}>{fmtInrFull(reportTotals.opening)}</strong></span>}
+                  <span>Invoiced <strong style={{ color: 'var(--text-primary)' }}>{fmtInrFull(reportTotals.invoiced)}</strong></span>
+                  <span>Paid <strong style={{ color: '#10b981' }}>{fmtInrFull(reportTotals.paid)}</strong></span>
+                  {reportTotals.debitNotes !== 0 && <span>Debit notes <strong style={{ color: '#3b82f6' }}>{fmtInrFull(reportTotals.debitNotes)}</strong></span>}
+                  <span>{reportWithPeriod ? 'Closing' : 'Outstanding'} <strong style={{ color: reportTotals.closing > 0.5 ? '#ff4d4f' : 'var(--text-primary)' }}>{fmtInrFull(reportTotals.closing)}</strong></span>
+                  {reportTotals.overdueReminders > 0 && <span>Overdue reminders <strong style={{ color: '#ef4444' }}>{reportTotals.overdueReminders} · {fmtInrFull(reportTotals.overdueAmount)}</strong></span>}
+                </div>
+              )}
             </div>
           </div>
+
+          {/* Notes that affect how the figures reconcile */}
+          {report && (() => {
+            const u = report.unlinked;
+            const unlinkedTotal = u.purchaseOrders + u.invoices + u.payments + u.debitNotes;
+            const differs = report.rows.filter(r => r.savedTotalDiffers).length;
+            const notes = [
+              ledgerDocs?.debitNotes === null ? 'Debit notes could not be read, so balances here are shown without them.' : '',
+              reportWithPeriod ? 'Showing suppliers with a PO, bill, payment or debit note dated in the period. Opening is the balance before the period; Closing = Opening + Invoiced − Paid − Debit notes.' : '',
+              unlinkedTotal > 0 ? `${unlinkedTotal} record${unlinkedTotal === 1 ? ' is' : 's are'} not linked to any supplier on file and ${unlinkedTotal === 1 ? 'is' : 'are'} not counted (${[u.purchaseOrders && `${u.purchaseOrders} PO`, u.invoices && `${u.invoices} bill`, u.payments && `${u.payments} payment`, u.debitNotes && `${u.debitNotes} debit note`].filter(Boolean).join(', ')}).` : '',
+              differs > 0 ? `${differs} supplier${differs === 1 ? '’s' : 's’'} saved total on the Suppliers tab differs from ${differs === 1 ? 'its' : 'their'} records (marked •). This report, like the supplier page, uses the records.` : '',
+            ].filter(Boolean);
+            return notes.length > 0 && (
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', padding: '0.6rem 0.9rem', marginBottom: '1rem', borderRadius: '10px', background: 'hsla(220,70%,55%,0.08)', border: '1px solid hsla(220,70%,55%,0.2)', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                <Info size={14} style={{ color: '#4f8ef7', flexShrink: 0, marginTop: '0.1rem' }} />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>{notes.map(n => <span key={n}>{n}</span>)}</div>
+              </div>
+            );
+          })()}
+
+          {/* Supplier-wise report */}
+          {ledgerDocsFailed && !report ? (
+            <div className="glass-panel" style={{ padding: '2.5rem', textAlign: 'center', color: '#ef4444', borderRadius: '12px' }}>
+              <AlertTriangle size={32} style={{ margin: '0 auto 0.75rem' }} />
+              <div style={{ fontWeight: 600, marginBottom: '0.25rem' }}>Could not load the supplier records</div>
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-tertiary)' }}>Check your connection and open the Reports tab again.</div>
+            </div>
+          ) : !report || loading ? (
+            <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-tertiary)' }}>
+              <Loader2 size={24} className="animate-spin" style={{ marginBottom: '0.5rem' }} />
+              <div>Building supplier report…</div>
+            </div>
+          ) : reportRows.length === 0 ? (
+            <div className="glass-panel" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-tertiary)', borderRadius: '12px' }}>
+              <BarChart3 size={36} style={{ margin: '0 auto 0.75rem', opacity: 0.25 }} />
+              <div style={{ fontWeight: 600, marginBottom: '0.25rem' }}>{suppliers.length === 0 ? 'No suppliers yet' : 'No suppliers match the current search and filters'}</div>
+              <div style={{ fontSize: '0.82rem' }}>{suppliers.length === 0 ? 'Add a supplier to see the report.' : reportFiltersActive ? 'Try a different period or clear the filters.' : ''}</div>
+            </div>
+          ) : (
+            <div className="glass-panel" style={{ borderRadius: '12px', overflow: 'hidden' }}>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                  <thead>
+                    <tr>
+                      {reportTh('name', 'Supplier', 'left')}
+                      {reportTh('bills', 'POs / Bills')}
+                      {reportTh(null, 'Unpaid Bills')}
+                      {reportTh(null, 'Payments')}
+                      {reportWithPeriod && reportTh(null, 'Opening')}
+                      {reportTh('invoiced', 'Invoiced')}
+                      {reportTh('paid', 'Paid')}
+                      {reportTh('debitNotes', 'Debit Notes')}
+                      {reportTh('closing', reportWithPeriod ? 'Closing' : 'Outstanding')}
+                      {reportTh(null, 'Status', 'left')}
+                      {reportTh('lastPayment', 'Last Payment')}
+                      {reportTh('overdue', 'Reminders', 'left')}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reportRows.map((r, i) => {
+                      const rowBg = i % 2 === 0 ? 'transparent' : 'var(--surface-raised)';
+                      const statusColor = r.status === 'due' ? '#ef4444' : r.status === 'advance' ? '#3b82f6' : '#10b981';
+                      const td: React.CSSProperties = { padding: '0.6rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' };
+                      return (
+                        <tr key={r.id} onClick={() => navigate(`/supplier-ledger/${r.id}`)}
+                          style={{ borderTop: '1px solid var(--surface-border)', background: rowBg, cursor: 'pointer', transition: 'background 0.1s' }}
+                          onMouseEnter={e => (e.currentTarget.style.background = 'hsla(152,60%,40%,0.06)')}
+                          onMouseLeave={e => (e.currentTarget.style.background = rowBg)}>
+                          <td style={{ padding: '0.6rem 0.75rem 0.6rem 1rem', minWidth: '200px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                              <span style={{ overflowWrap: 'anywhere' }}>{r.name}</span>
+                              {r.isTransporter && <span style={{ fontSize: '0.63rem', padding: '0.1rem 0.35rem', borderRadius: '999px', background: 'hsla(263,70%,60%,0.14)', color: '#8b5cf6', fontWeight: 700, flexShrink: 0 }}>TRANSPORT</span>}
+                              {r.savedTotalDiffers && <span title="Saved total on the Suppliers tab differs from the records" style={{ color: '#f59e0b', fontWeight: 800 }}>•</span>}
+                            </div>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)', marginTop: '0.1rem' }}>
+                              {[r.phone, r.gstin].filter(Boolean).join(' · ') || r.email || '—'}
+                            </div>
+                          </td>
+                          <td style={{ ...td, color: 'var(--text-secondary)' }} title={`${r.poCount} purchase order(s), ${r.billCount} supplier bill(s)`}>{r.poCount} / {r.billCount}</td>
+                          <td style={{ ...td, color: r.unpaidBills ? '#f59e0b' : 'var(--text-tertiary)', fontWeight: r.unpaidBills ? 700 : 400 }}
+                            title="Bills not yet fully paid (payments settle linked bills first, then the oldest dues — as on the Invoices tab)">
+                            {r.unpaidBills === null ? '…' : r.billCount ? `${r.unpaidBills} of ${r.billCount}` : '—'}
+                          </td>
+                          <td style={{ ...td, color: 'var(--text-secondary)' }}>{r.paymentCount}</td>
+                          {reportWithPeriod && <td style={{ ...td, color: 'var(--text-secondary)' }}>{fmtInrFull(r.opening)}</td>}
+                          <td style={{ ...td, color: 'var(--text-secondary)', fontWeight: 500 }}>{fmtInrFull(r.invoiced)}</td>
+                          <td style={{ ...td, color: '#10b981', fontWeight: 600 }}>{fmtInrFull(r.paid)}</td>
+                          <td style={{ ...td, color: r.debitNotes ? '#3b82f6' : 'var(--text-tertiary)' }}>{fmtInrFull(r.debitNotes)}</td>
+                          <td style={{ ...td, fontWeight: 700, color: r.closing > 0.5 ? '#ff4d4f' : r.closing < -0.5 ? '#3b82f6' : '#10b981' }}>{fmtInrFull(r.closing)}</td>
+                          <td style={{ ...td, textAlign: 'left' }}>
+                            <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.15rem 0.55rem', borderRadius: '99px', background: `${statusColor}1a`, color: statusColor }}>
+                              {REPORT_STATUS_LABEL[r.status]}
+                            </span>
+                          </td>
+                          <td style={{ ...td, color: 'var(--text-secondary)' }}>{formatIsoDate(r.lastPaymentDate)}</td>
+                          <td style={{ ...td, textAlign: 'left' }}>
+                            {r.overdueReminders > 0 ? (
+                              <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.15rem 0.55rem', borderRadius: '99px', background: '#ef444422', color: '#ef4444' }}
+                                title={`${r.overdueReminders} overdue of ${r.openReminders} open reminder(s)`}>
+                                {r.overdueReminders} overdue{r.overdueAmount ? ` · ${fmtInrFull(r.overdueAmount)}` : ''}
+                              </span>
+                            ) : r.nextReminderDate ? (
+                              <span style={{ fontSize: '0.78rem', color: '#3b82f6', fontWeight: 600 }}>Next {formatIsoDate(r.nextReminderDate)}</span>
+                            ) : (
+                              <span style={{ fontSize: '0.78rem', color: 'var(--text-tertiary)' }}>None open</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr style={{ borderTop: '2px solid var(--surface-border)', background: 'var(--surface-raised)', fontWeight: 700 }}>
+                      <td style={{ padding: '0.65rem 0.75rem 0.65rem 1rem', color: 'var(--text-primary)' }}>Total · {reportRows.length} supplier{reportRows.length === 1 ? '' : 's'}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>{reportTotals.poCount} / {reportTotals.billCount}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>{reportTotals.unpaidBills ?? '…'}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right' }}>{reportTotals.paymentCount}</td>
+                      {reportWithPeriod && <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtInrFull(reportTotals.opening)}</td>}
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtInrFull(reportTotals.invoiced)}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap', color: '#10b981' }}>{fmtInrFull(reportTotals.paid)}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap', color: '#3b82f6' }}>{fmtInrFull(reportTotals.debitNotes)}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap', color: reportTotals.closing > 0.5 ? '#ff4d4f' : 'var(--text-primary)' }}>{fmtInrFull(reportTotals.closing)}</td>
+                      <td colSpan={3} style={{ padding: '0.65rem 0.75rem', color: reportTotals.overdueReminders ? '#ef4444' : 'var(--text-tertiary)', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
+                        {reportTotals.overdueReminders ? `${reportTotals.overdueReminders} overdue reminder${reportTotals.overdueReminders === 1 ? '' : 's'} · ${fmtInrFull(reportTotals.overdueAmount)}` : ''}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

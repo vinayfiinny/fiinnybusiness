@@ -500,6 +500,9 @@ service cloud.firestore {
     match /onlineOrders/{orderId} {
       allow read, write: if request.auth != null && isMasterTenant() && isAdminOrAnalyst();
     }
+    match /kdOrders/{orderId} {
+      allow read, write: if request.auth != null && isMasterTenant() && isAdminOrAnalyst();
+    }
 
     // ── Master-tenant: Root-level collections without existing rules ──────────
     // Every collection that Phase 1A only covered under /tenants/{tenantId}/
@@ -947,6 +950,10 @@ service cloud.firestore {
       // Online Orders.
       match /onlineOrders/{orderId} {
         allow read, write: if request.auth != null && isTenantMember(tenantId) && isAdminOrAnalyst();
+      }
+      match /kdOrders/{orderId} {
+        allow read: if request.auth != null && isTenantMember(tenantId) && isAdminOrAnalyst();
+        allow write: if false; // written only by Cloud Functions (Admin SDK)
       }
 
       // Invoices (B2B GST invoices).

@@ -103,17 +103,18 @@ export default function SupportTicketsPage() {
     const uid = currentUser?.uid;
 
     // This user's own tickets, live, so a reply shows without reloading. The rules
-    // allow a user only the tickets they raised, so both filters are required.
+    // allow a user only the tickets they raised, so both filters are required; the
+    // Super Admin viewing a business sees all of that business's tickets.
     // Sorted here (newest first): equality filters alone need no composite index.
     const { rows, loading, error } = useLiveQuery<SupportTicket>((ok, fail) => (tenantId && uid
         ? onSnapshot(query(
             collection(db, SUPPORT_TICKETS_COLLECTION),
             where('tenantId', '==', tenantId),
-            where('userId', '==', uid),
+            ...(isImpersonating ? [] : [where('userId', '==', uid)]),
         ), snap => ok(snap.docs.map(d => ({
             ...(d.data({ serverTimestamps: 'estimate' }) as Omit<SupportTicket, 'id'>), id: d.id,
         }))), fail)
-        : null), [tenantId, uid, attempt]);
+        : null), [tenantId, uid, isImpersonating, attempt]);
     const tickets = useMemo(() => [...rows].sort((a, b) => tsToMillis(b.createdAt) - tsToMillis(a.createdAt)), [rows]);
     const selected = tickets.find(tk => tk.id === selectedId) ?? null;
     const loadTickets = () => setAttempt(n => n + 1);
@@ -176,7 +177,8 @@ export default function SupportTicketsPage() {
     };
 
     return (
-        <div style={{ maxWidth: '960px', margin: '0 auto', padding: '2rem 1.25rem 4rem' }}>
+        // Full width like Worklist / Supplier Ledger: the shell's .main-content--full gives the side padding.
+        <div style={{ width: '100%', minWidth: 0, paddingBottom: '2rem' }}>
             {/* Header */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
                 <div>
