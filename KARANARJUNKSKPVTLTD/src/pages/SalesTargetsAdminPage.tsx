@@ -8,6 +8,7 @@
  *   new doc for that month only — prior months are never touched.
  */
 import { useState, useEffect, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { doc, setDoc, serverTimestamp, getDocs, query, where } from 'firebase/firestore';
 import { collection as fsCollection } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -16,6 +17,7 @@ import { useToast } from '../contexts/ToastContext';
 import { Loader2, Save, X, Edit2, Target, ChevronLeft, ChevronRight, ArrowUpCircle } from 'lucide-react';
 import { logAudit } from '../utils/auditLog';
 import { useSalesTargets } from '../hooks/useSalesTargets';
+import { MAX_TARGET, amountText, isAmountOk } from '../utils/salesInput';
 import { toTarget } from '../utils/salesTargets';
 
 // ── Date helpers ─────────────────────────────────────────────────────────────
@@ -69,6 +71,7 @@ interface UserTarget {
 // ── Component ────────────────────────────────────────────────────────────────
 
 export default function SalesTargetsAdminPage() {
+    const { t } = useTranslation();
     const { tenantId, currentUser, userName, userRole } = useAuth();
     const { showToast } = useToast();
 
@@ -123,6 +126,10 @@ export default function SalesTargetsAdminPage() {
 
     const saveTarget = async (user: SalesUser) => {
         if (!tenantId) return;
+        if (!isAmountOk(draft.invoice, MAX_TARGET) || !isAmountOk(draft.payment, MAX_TARGET)) {
+            showToast(t('fieldSales.check.amount', { max: fmtINR(MAX_TARGET) }), 'error');
+            return;
+        }
         setSaving(true);
         try {
             const docId = `${user.id}_${targetMonth}`;
@@ -259,10 +266,10 @@ export default function SalesTargetsAdminPage() {
                                         <div>
                                             {isEditing ? (
                                                 <input
-                                                    type="number"
+                                                    inputMode="decimal"
                                                     className="input-field"
                                                     value={draft.invoice}
-                                                    onChange={e => setDraft(d => ({ ...d, invoice: e.target.value }))}
+                                                    onChange={e => { const v = e.target.value; setDraft(d => ({ ...d, invoice: amountText(v, d.invoice) })); }}
                                                     style={{ margin: 0, padding: '0.45rem 0.6rem', fontSize: '0.875rem', width: '100%' }}
                                                     placeholder="0"
                                                     autoFocus
@@ -283,10 +290,10 @@ export default function SalesTargetsAdminPage() {
                                         <div>
                                             {isEditing ? (
                                                 <input
-                                                    type="number"
+                                                    inputMode="decimal"
                                                     className="input-field"
                                                     value={draft.payment}
-                                                    onChange={e => setDraft(d => ({ ...d, payment: e.target.value }))}
+                                                    onChange={e => { const v = e.target.value; setDraft(d => ({ ...d, payment: amountText(v, d.payment) })); }}
                                                     style={{ margin: 0, padding: '0.45rem 0.6rem', fontSize: '0.875rem', width: '100%' }}
                                                     placeholder="0"
                                                 />

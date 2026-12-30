@@ -1,7 +1,7 @@
-import { resolveSalesBill } from '../utils/salesReport';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { getDocs, query, where, collection } from 'firebase/firestore';
+import { useTranslation } from 'react-i18next';
+import { onSnapshot, query, where, collection } from 'firebase/firestore';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
   ResponsiveContainer, ReferenceLine,
@@ -13,8 +13,10 @@ import {
 } from 'lucide-react';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
-import { getTenantCollection } from '../utils/tenantPath';
+import { useLiveQuery } from '../hooks/useLiveQuery';
+import { useSalesAchieved } from '../hooks/useSalesAchieved';
 import { useSalesTargets } from '../hooks/useSalesTargets';
+import { repCustomerIds } from '../utils/salesAchieved';
 import { NO_TARGET } from '../utils/salesTargets';
 import { fmtINR } from '../utils/gstCalculator';
 
@@ -71,6 +73,15 @@ interface ExecStat {
   invoiceAchieved: number;
   paymentAchieved: number;
   retailers: RetailerStat[];
+}
+
+interface SalesUser {
+  id: string;
+  role?: string;
+  name?: string;
+  email?: string;
+  assignedRetailers?: string[];
+  assignedDistricts?: string[];
 }
 
 // ── Mini Progress Bar ─────────────────────────────────────────────────────────
@@ -241,141 +252,54 @@ function ExecCard({ exec }: { exec: ExecStat }) {
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function TeamPerformancePage() {
+  const { t } = useTranslation();
   const { tenantId, userRole } = useAuth();
   const [selectedMonth, setSelectedMonth] = useState(toYM(new Date()));
-  const [loadingAchieved, setLoading] = useState(false);
-  const [achieved, setExecStats] = useState<ExecStat[]>([]);
-  // Targets are live and joined here, so an edit on the Sales Target page shows
-  // without reloading every order and payment.
+  // Always filter by tenantId: the rules deny an unfiltered read of users.
+  const users = useLiveQuery<SalesUser>((ok, fail) => (tenantId
+    ? onSnapshot(query(collection(db, 'users'), where('tenantId', '==', tenantId)),
+      snap => ok(snap.docs.map(d => ({ ...d.data(), id: d.id }))), fail)
+    : null), [tenantId]);
+  const salesUsers = useMemo(() => (users.loading ? null : users.rows.filter(u => u.role === 'sales')), [users.loading, users.rows]);
+  // Targets, bills and payments are all live, and counted exactly as the rep's
+  // own Sales Targets page does, so both always show the same numbers.
   const { targets, loading: loadingTargets } = useSalesTargets(tenantId, selectedMonth);
-  const execStats = useMemo(() => (loadingTargets ? [] : achieved.map(e => {
-    const { invoice, payment } = targets[e.userId] ?? NO_TARGET;
-    return { ...e, invoiceTarget: invoice, paymentTarget: payment };
-  })), [achieved, targets, loadingTargets]);
+  const live = useSalesAchieved(tenantId, selectedMonth, salesUsers);
+  const { retailers, invoiced, paid } = live;
+  const execStats = useMemo<ExecStat[]>(() => (salesUsers ?? []).map(u => {
+    const scope = repCustomerIds(u, retailers);
+    const scoped: RetailerStat[] = retailers.filter(r => scope.has(r.id)).map(r => ({
+      id: r.id,
+      name: String(r.name || '—'),
+      location: String(r.atPost || r.location || ''),
+      district: String(r.district || ''),
+      invoiced: invoiced.get(r.id) ?? 0,
+      collected: paid.get(r.id) ?? 0,
+    }));
+    const { invoice, payment } = targets[u.id] ?? NO_TARGET;
+    return {
+      userId: u.id, name: u.name || '', email: u.email || '', districts: u.assignedDistricts ?? [],
+      invoiceTarget: invoice, paymentTarget: payment,
+      invoiceAchieved: scoped.reduce((s, r) => s + r.invoiced, 0),
+      paymentAchieved: scoped.reduce((s, r) => s + r.collected, 0),
+      retailers: scoped,
+    };
+  }), [salesUsers, retailers, invoiced, paid, targets]);
 
   const canGoNext = selectedMonth < toYM(new Date());
 
-  useEffect(() => {
-    if (!tenantId) return;
-    let cancelled = false;
-    setLoading(true);
-    setExecStats([]);
-
-    (async () => {
-      try {
-        // 1. Fetch all users for this tenant, then filter for sales client-side.
-        // Always use where('tenantId') so Firestore can verify the query is safe
-        // under the tenant-scoped users rule (unconstrained collection scans are denied).
-        const usersQ = query(collection(db, 'users'), where('tenantId', '==', tenantId));
-        const usersSnap = await getDocs(usersQ);
-        const salesUsers = usersSnap.docs
-          .map(d => ({ id: d.id, ...d.data() } as any))
-          .filter((u: any) => u.role === 'sales');
-
-        if (salesUsers.length === 0) {
-          if (!cancelled) { setExecStats([]); setLoading(false); }
-          return;
-        }
-
-        // 2. Fetch all retailers
-        const retailersSnap = await getDocs(getTenantCollection(db, tenantId, 'retailers'));
-        const allRetailers = retailersSnap.docs.map(d => ({ id: d.id, ...d.data() } as any));
-
-        // 3. Resolve scoped retailer IDs per exec
-        const execScopeMap: Record<string, Set<string>> = {};
-        for (const u of salesUsers) {
-          const districts: string[] = (u.assignedDistricts ?? []).map((d: string) => d.toLowerCase());
-          const assigned: string[] = u.assignedRetailers ?? [];
-          const scope = new Set<string>();
-          allRetailers.forEach(r => {
-            if (assigned.includes(r.id) || districts.includes((r.district || '').toLowerCase())) {
-              scope.add(r.id);
-            }
-          });
-          execScopeMap[u.id] = scope;
-        }
-
-        // 4. Fetch all salesOrders for the month and bucket by retailerId
-        const soSnap = await getDocs(getTenantCollection(db, tenantId, 'salesOrders'));
-        const retailerInvoiced: Record<string, number> = {};
-        soSnap.docs.forEach(d => {
-          const so = d.data();
-          const bill = resolveSalesBill(d.id, so);
-          if (!bill) return;
-          const invDate = bill.date;
-          if (invDate.startsWith(selectedMonth)) {
-            const rid: string = so.retailerId ?? '';
-            if (rid) retailerInvoiced[rid] = (retailerInvoiced[rid] || 0) + bill.netSales;
-          }
-        });
-
-        // 5. Fetch payments per-retailer (tenant-scoped, no collectionGroup).
-        const allRetailerIds: string[] = allRetailers.map((r: any) => r.id);
-        const pmtSnaps = await Promise.all(
-          allRetailerIds.map((rId: string) =>
-            getDocs(getTenantCollection(db, tenantId, 'retailers', rId, 'payments'))
-          )
-        );
-        const retailerCollected: Record<string, number> = {};
-        pmtSnaps.forEach((snap, idx) => {
-          const rId = allRetailerIds[idx];
-          snap.docs.forEach(pdoc => {
-            const pmtDate: string = pdoc.data().paymentDate || '';
-            if (pmtDate.startsWith(selectedMonth)) {
-              retailerCollected[rId] = (retailerCollected[rId] || 0) + Number(pdoc.data().amount ?? 0);
-            }
-          });
-        });
-
-        // 6. Build exec stats
-        const stats: ExecStat[] = salesUsers.map((u: any) => {
-          const scope = execScopeMap[u.id];
-          const scopedRetailers: RetailerStat[] = allRetailers
-            .filter((r: any) => scope.has(r.id))
-            .map((r: any) => ({
-              id: r.id,
-              name: r.name || '—',
-              location: r.atPost || r.location || '',
-              district: r.district || '',
-              invoiced: retailerInvoiced[r.id] || 0,
-              collected: retailerCollected[r.id] || 0,
-            }));
-
-          const invoiceAchieved = scopedRetailers.reduce((s, r) => s + r.invoiced, 0);
-          const paymentAchieved = scopedRetailers.reduce((s, r) => s + r.collected, 0);
-
-          return {
-            userId: u.id,
-            name: u.name || '',
-            email: u.email || '',
-            districts: u.assignedDistricts ?? [],
-            invoiceTarget: 0,
-            paymentTarget: 0,
-            invoiceAchieved,
-            paymentAchieved,
-            retailers: scopedRetailers,
-          };
-        });
-
-        if (!cancelled) setExecStats(stats);
-      } catch (e) {
-        console.error(e);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-
-    return () => { cancelled = true; };
-  }, [tenantId, selectedMonth]);
-
-  const loading = loadingAchieved || loadingTargets;
+  const failed = Boolean(users.error) || live.invoicesFailed || live.paymentsFailed || live.paymentsDenied;
+  const loading = !failed && (loadingTargets || live.invoicesLoading || live.paymentsLoading);
 
   // ── Aggregates ──────────────────────────────────────────────────────────────
   const agg = useMemo(() => {
     const totalInvTarget = execStats.reduce((s, e) => s + e.invoiceTarget, 0);
-    const totalInvAchieved = execStats.reduce((s, e) => s + e.invoiceAchieved, 0);
+    // Two reps may share a customer. Each gets the credit, but the team's total
+    // counts that customer's sales and payments once.
+    const customers = [...new Map(execStats.flatMap(e => e.retailers).map(r => [r.id, r])).values()];
+    const totalInvAchieved = customers.reduce((s, r) => s + r.invoiced, 0);
     const totalPmtTarget = execStats.reduce((s, e) => s + e.paymentTarget, 0);
-    const totalPmtAchieved = execStats.reduce((s, e) => s + e.paymentAchieved, 0);
+    const totalPmtAchieved = customers.reduce((s, r) => s + r.collected, 0);
     const hitCount = execStats.filter(e => pctOf(e.invoiceAchieved, e.invoiceTarget) >= 100).length;
     return { totalInvTarget, totalInvAchieved, totalPmtTarget, totalPmtAchieved, hitCount };
   }, [execStats]);
@@ -438,7 +362,9 @@ export default function TeamPerformancePage() {
           ><ChevronRight size={18} /></button>
         </div>
 
-        {loading ? (
+        {failed ? (
+          <div className="glass-panel text-center p-8" role="alert">{t('fieldSales.achievedFailed')}</div>
+        ) : loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '5rem' }}>
             <Loader2 size={36} className="animate-spin" style={{ color: 'var(--text-tertiary)' }} />
           </div>

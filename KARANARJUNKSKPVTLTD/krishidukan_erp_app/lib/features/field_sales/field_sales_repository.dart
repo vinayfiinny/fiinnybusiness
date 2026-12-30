@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -101,32 +103,38 @@ class FieldSalesRepository {
   }
 
   /// District of every customer, by id: decides whose target a sale counts for.
-  Future<Map<String, String>> retailerDistricts() async {
-    final s = await _col('retailers').get();
-    return {for (final d in s.docs) d.id: str(d.data()['district'])};
-  }
+  ///
+  /// Counter (POS) customers get a blank district, so they count for a rep only
+  /// when assigned by name: they are not on a rep's customer list, and their
+  /// payments sit on the bill, not in the payments record.
+  Stream<Map<String, String>> retailerDistricts() =>
+      _col('retailers').snapshots().map((s) => {
+            for (final d in s.docs)
+              d.id: d.data()['channel'] == 'pos' ? '' : str(d.data()['district'])
+          });
 
-  /// Admin: account payments received in [month], by customer. The rules do
-  /// not let reps read these.
-  Future<Map<String, double>> payments(
-      Iterable<String> retailerIds, String month) async {
-    final ids = retailerIds.toList();
-    final out = <String, double>{};
-    // A few at a time: a business may have hundreds of customers.
-    for (var i = 0; i < ids.length; i += 25) {
-      final batch = ids.sublist(i, i + 25 > ids.length ? ids.length : i + 25);
-      final snaps = await Future.wait(batch.map((id) => _col('retailers')
-          .doc(id)
-          .collection('payments')
-          .where('paymentDate', isGreaterThanOrEqualTo: '$month-01')
-          .where('paymentDate', isLessThan: '${nextMonth(month)}-01')
-          .get()));
-      for (final (j, s) in snaps.indexed) {
-        out[batch[j]] =
-            s.docs.fold(0, (t, d) => t + dbl(d.data()['amount']));
-      }
-    }
-    return out;
+  /// Live payments of these customers. Null when the rules do not let this
+  /// person read them.
+  Stream<Map<String, List<MonthPayment>>?> payments(List<String> retailerIds) {
+    if (retailerIds.isEmpty) return Stream.value(const {});
+    final out = StreamController<Map<String, List<MonthPayment>>?>();
+    final rows = <String, List<MonthPayment>>{};
+    final subs = [
+      for (final id in retailerIds)
+        _col('retailers').doc(id).collection('payments').snapshots().listen(
+            (s) {
+          rows[id] = [for (final d in s.docs) monthPayment(d.data())];
+          if (rows.length == retailerIds.length) out.add({...rows});
+        }, onError: (Object e, StackTrace st) {
+          if (e is FirebaseException && e.code == 'permission-denied') {
+            out.add(null);
+          } else {
+            out.addError(e, st);
+          }
+        })
+    ];
+    out.onCancel = () => Future.wait(subs.map((s) => s.cancel()));
+    return out.stream;
   }
 
   Stream<List<SalesLead>> leads(String? repId) {
@@ -455,41 +463,54 @@ final fsTargetsProvider = StreamProvider.autoDispose
         ref.watch(fieldSalesRepositoryProvider)?.targets(month) ??
         Stream.value(const {}));
 
-final _districtsProvider = FutureProvider.autoDispose<Map<String, String>>(
-    (ref) async =>
-        await ref.watch(fieldSalesRepositoryProvider)?.retailerDistricts() ??
-        const {});
+final _districtsProvider = StreamProvider.autoDispose<Map<String, String>>(
+    (ref) =>
+        ref.watch(fieldSalesRepositoryProvider)?.retailerDistricts() ??
+        Stream.value(const {}));
 
-final _paymentsProvider = FutureProvider.autoDispose
-    .family<Map<String, double>, String>((ref, month) async {
-  final repo = ref.watch(fieldSalesRepositoryProvider);
-  final districts = await ref.watch(_districtsProvider.future);
-  final reps = await ref.watch(fsRepsProvider.future);
-  // Only customers that count for some rep.
-  final wanted = districts.keys.where((id) =>
-      reps.any((r) => repShare(r, districts, {id: 1}) > 0));
-  return await repo?.payments(wanted, month) ?? const {};
-});
-
-/// Achieved in [month], by rep uid: the whole team for an admin or analyst,
-/// only themselves for a rep. Bills are live; payments load once a visit.
-final fsAchievedProvider = Provider.autoDispose
-    .family<AsyncValue<Map<String, SalesAchieved>>, String>((ref, month) {
+/// Whose achievement this person sees: the whole team for an admin or analyst,
+/// only themselves for a rep.
+final _achieversProvider =
+    Provider.autoDispose<AsyncValue<List<Rep>>>((ref) {
   final user = ref.watch(appUserProvider).valueOrNull;
   if (user == null) return const AsyncValue.loading();
-  final manager = user.can.canViewPayments;
-  final AsyncValue<List<Rep>> reps = manager
-      ? ref.watch(fsRepsProvider)
-      : AsyncValue.data([
-          Rep(user.uid, user.name,
-              assignedRetailers: user.assignedRetailers,
-              assignedDistricts: user.assignedDistricts)
-        ]);
+  if (user.can.canViewPayments) return ref.watch(fsRepsProvider);
+  return AsyncValue.data([
+    Rep(user.uid, user.name,
+        assignedRetailers: user.assignedRetailers,
+        assignedDistricts: user.assignedDistricts)
+  ]);
+});
+
+/// The customers that count for any of them, as one string so that an edit to a
+/// customer that changes nobody's list does not reload every payment.
+final _customerIdsProvider = Provider.autoDispose<String?>((ref) {
+  final reps = ref.watch(_achieversProvider).valueOrNull;
+  final districts = ref.watch(_districtsProvider).valueOrNull;
+  if (reps == null || districts == null) return null;
+  return ([
+    for (final id in districts.keys)
+      if (reps.any((r) => repShare(r, districts, {id: 1}) > 0)) id
+  ]..sort())
+      .join('/');
+});
+
+final _paymentsProvider =
+    StreamProvider.autoDispose<Map<String, List<MonthPayment>>?>((ref) {
+  final repo = ref.watch(fieldSalesRepositoryProvider);
+  final ids = ref.watch(_customerIdsProvider);
+  if (repo == null || ids == null) return const Stream.empty();
+  return repo.payments(ids.isEmpty ? const [] : ids.split('/'));
+});
+
+/// Achieved in [month], by rep uid. Live, and counted exactly as the web's
+/// Sales Targets and Team Performance pages do (src/utils/salesAchieved.ts).
+final fsAchievedProvider = Provider.autoDispose
+    .family<AsyncValue<Map<String, SalesAchieved>>, String>((ref, month) {
+  final reps = ref.watch(_achieversProvider);
   final districts = ref.watch(_districtsProvider);
   final bills = ref.watch(billsProvider);
-  final AsyncValue<Map<String, double>?> payments = manager
-      ? ref.watch(_paymentsProvider(month))
-      : const AsyncValue.data(null);
+  final payments = ref.watch(_paymentsProvider);
   for (final AsyncValue<Object?> v in [reps, districts, bills, payments]) {
     if (v.hasError && !v.hasValue) {
       return AsyncValue.error(v.error!, v.stackTrace ?? StackTrace.empty);
@@ -502,7 +523,8 @@ final fsAchievedProvider = Provider.autoDispose
     return const AsyncValue.loading();
   }
   final invoiced = invoicedByRetailer(bills.value!, month);
-  final paid = payments.value;
+  final rows = payments.value;
+  final paid = rows == null ? null : paidByRetailer(rows, month);
   return AsyncValue.data({
     for (final r in reps.value!)
       r.uid: SalesAchieved(

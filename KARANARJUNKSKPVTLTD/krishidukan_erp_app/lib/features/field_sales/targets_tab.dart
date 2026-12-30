@@ -8,6 +8,7 @@ import '../../widgets/ui.dart';
 import 'field_sales_models.dart';
 import 'field_sales_repository.dart';
 import 'month_bar.dart';
+import 'sales_input.dart';
 
 /// A rep's own monthly targets and progress. Live: an admin's change shows at
 /// once, whether it was made in this app or on the web.
@@ -31,7 +32,9 @@ class _RepTargetsTabState extends ConsumerState<RepTargetsTab> {
     final visits = ref.watch(
       fsVisitsProvider(('$_month-01', monthEnd(_month), widget.uid)),
     );
-    // A rep cannot read customers' payment records, only their own visits.
+    // Where the rules keep customers' payments from a rep, show what they
+    // collected on their own visits, and say so.
+    final ownVisits = mine != null && mine.payment == null;
     final collected = visits.valueOrNull?.fold<double>(
       0,
       (t, v) => t + (v.collectedAmount ?? 0),
@@ -70,9 +73,11 @@ class _RepTargetsTabState extends ConsumerState<RepTargetsTab> {
             icon: Icons.payments_rounded,
             label: 'Payment target',
             target: target.payment,
-            achieved: mine?.payment ?? collected,
-            failed: visits.hasError,
-            note: 'What you collected on your visits. Your admin also sees payments made directly to the office.',
+            achieved: ownVisits ? collected : mine?.payment,
+            failed: achieved.hasError || (ownVisits && visits.hasError),
+            note: ownVisits
+                ? 'What you collected on your visits. Your admin also sees payments made directly to the office.'
+                : 'Money received from your assigned customers this month, on your visits or at the office.',
           ),
         ),
       ],
@@ -349,9 +354,18 @@ class _TargetDialogState extends State<_TargetDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           const SizedBox(height: 6),
-          AmountField(controller: _invoice, label: 'Invoice target'),
-          const SizedBox(height: 12),
-          AmountField(controller: _payment, label: 'Payment target'),
+          for (final (i, c) in [_invoice, _payment].indexed) ...[
+            if (i > 0) const SizedBox(height: 12),
+            AmountField(
+              controller: c,
+              label: i == 0 ? 'Invoice target' : 'Payment target',
+              formatters: rupeeInput,
+              error: isAmountOk(c.text, maxTarget)
+                  ? null
+                  : 'Enter an amount up to ${fmtInr(maxTarget)}.',
+              onChanged: (_) => setState(() {}),
+            ),
+          ],
         ],
       ),
     ),
@@ -361,7 +375,11 @@ class _TargetDialogState extends State<_TargetDialog> {
         child: const Text('Cancel'),
       ),
       FilledButton(
-        onPressed: _saving ? null : _save,
+        onPressed: _saving ||
+                !isAmountOk(_invoice.text, maxTarget) ||
+                !isAmountOk(_payment.text, maxTarget)
+            ? null
+            : _save,
         child: Text(_saving ? 'Saving…' : 'Save'),
       ),
     ],

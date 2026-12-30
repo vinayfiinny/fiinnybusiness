@@ -1199,6 +1199,15 @@
       "search": "Advanced Search"
     }
   },
+  "supportTickets": {
+    "businessView": "You are viewing another business. Leave that view to raise a ticket.",
+    "uploadFailed": "The attachment could not be uploaded, so the ticket was not sent. Try again or remove the file.",
+    "fileType": "Attach an image, a PDF, or a Word, Excel or text file.",
+    "subject": "Write a subject of at least 3 letters.",
+    "description": "Describe the problem in at least 10 characters.",
+    "discard": "Discard this ticket?",
+    "closedNoReply": "This ticket was closed without a written reply."
+  },
   "fieldSales": {
     "title": "Field Sales",
     "subtitle": "Start your day, log visits and track your leads.",
@@ -1259,6 +1268,15 @@
     },
     "targetCarried": "Carried forward from {{month}} until a new target is set.",
     "paymentFromVisits": "Payments shown are what you collected on your visits. Your admin also sees payments made directly to the office.",
+    "targetsHow": "Invoice: bills of your assigned customers this month, after returns. Payment: money received from them this month, on your visits or at the office.",
+    "achievedFailed": "Could not load what was achieved. Check your connection and open the page again.",
+    "noCustomersAssigned": "No customers are assigned to you yet, so nothing can count towards the target. Ask your admin to assign retailers or districts.",
+    "reportProblem": "Report a problem",
+    "check": {
+      "phone": "Enter a 10-digit mobile number that starts with 6, 7, 8 or 9.",
+      "amount": "Enter an amount up to {{max}}.",
+      "shopName": "Enter the shop's name, with at least 2 characters and a letter."
+    },
     "purpose": {
       "new_pitch": "New pitch",
       "follow_up": "Follow-up",

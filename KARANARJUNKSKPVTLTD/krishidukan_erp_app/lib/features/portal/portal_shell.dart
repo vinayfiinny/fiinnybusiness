@@ -9,6 +9,7 @@ import '../../widgets/ui.dart';
 import '../auth/auth_repository.dart';
 import '../billing/invoice_pdf.dart' show InvoiceBranding;
 import '../settings/theme_provider.dart';
+import '../support/support_screen.dart';
 import 'portal_bills_screen.dart';
 import 'portal_home_screen.dart';
 import 'portal_payments_screen.dart';
@@ -432,6 +433,15 @@ class PortalAccountScreen extends ConsumerWidget {
                     subtitle: Text('We\'ll email you a reset link',
                         style: AppText.small),
                     onTap: () => _resetPassword(context, ref),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: Icon(Icons.support_agent_rounded,
+                        color: AppColors.inkDim),
+                    title: Text('Support tickets', style: AppText.body),
+                    subtitle: Text('Report a problem with the app',
+                        style: AppText.small),
+                    onTap: () => openSupport(context),
                   ),
                   const Divider(height: 1),
                   ListTile(

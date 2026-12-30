@@ -10,6 +10,7 @@ import '../../widgets/ui.dart';
 import '../auth/auth_repository.dart';
 import '../settings/theme_provider.dart';
 import '../subscription/subscription_repository.dart';
+import '../support/support_screen.dart';
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
@@ -111,6 +112,13 @@ class ProfileScreen extends ConsumerWidget {
                       sub: 'Invoice format, users, roles',
                       external: true,
                       onTap: () => openErp(context, '/settings'),
+                    ),
+                    const Divider(indent: 56),
+                    _SettingsTile(
+                      icon: Icons.support_agent_rounded,
+                      label: 'Support tickets',
+                      sub: 'Report a problem and see replies',
+                      onTap: () => openSupport(context),
                     ),
                     const Divider(indent: 56),
                     _SettingsTile(

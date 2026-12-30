@@ -18,6 +18,7 @@ import '../features/portal_access/portal_access_screen.dart';
 import '../features/quick_actions/edit_quick_actions_screen.dart';
 import '../features/quick_actions/quick_actions_provider.dart';
 import '../features/settings/theme_provider.dart';
+import '../features/support/support_screen.dart';
 import 'all_features_sheet.dart';
 import 'ui.dart';
 
@@ -180,6 +181,9 @@ class AppDrawer extends ConsumerWidget {
                     _DrawerItem(Icons.storefront_outlined, 'Retailer portal access',
                         onTap: () => push(const PortalAccessScreen())),
                   ],
+                  const _DrawerLabel('Help'),
+                  _DrawerItem(Icons.support_agent_rounded, 'Support tickets',
+                      onTap: () => push(const SupportScreen())),
                   const _DrawerLabel('Web ERP'),
                   if (access?.worklist ?? false)
                     _DrawerItem(Icons.checklist_rounded, 'Worklist',

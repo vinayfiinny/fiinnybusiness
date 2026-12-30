@@ -47,6 +47,19 @@ service cloud.firestore {
       return d != null && d.role == 'sales';
     }
 
+    // True if this retailer is one of the signed-in rep's customers: assigned to
+    // them by id, or a non-counter customer in one of their districts. The same
+    // rule as src/utils/salesAchieved.ts repCustomerIds() and the mobile app.
+    function isRepsCustomer(tenantId, rId, retailer) {
+      let d = getUserData();
+      let district = retailer.get('district', '');
+      return d != null && d.role == 'sales' && d.tenantId == tenantId && (
+        rId in d.get('assignedRetailers', []) ||
+        (retailer.get('channel', '') != 'pos' && district is string && district.trim().size() > 0
+          && district.trim().lower() in d.get('assignedDistricts', []).join('|').trim().lower().split('[ ]*[|][ ]*'))
+      );
+    }
+
     // True if caller's role matches the given name.
     function hasRole(roleName) {
       let d = getUserData();
@@ -328,25 +341,43 @@ service cloud.firestore {
     // Raised by authenticated business users from the ERP Help Center and handled
     // by the platform Super Admin. Kept as a dedicated root collection, separate
     // from payments, feedback, finance and audit logs.
-    //   • Read: the Super Admin reads every ticket; a tenant member reads ONLY
-    //     tickets belonging to their own tenant (the client query filters by
-    //     tenantId, which this per-document rule proves safe).
+    //   • Read: the Super Admin reads every ticket; a business user (any role)
+    //     reads ONLY tickets they raised themselves — same tenant AND userId ==
+    //     their uid. Colleagues in the same tenant cannot see each other's
+    //     tickets. The client query filters by tenantId + userId, which this
+    //     per-document rule proves safe. A ticket without userId is never
+    //     readable by a business user (fails closed).
     //   • Create: a tenant member may create a ticket ONLY for their own tenant,
     //     stamped with their own uid/email, starting as 'open' and with no admin
     //     fields — so identity, status and the admin response cannot be forged.
+    //     userRole is optional (older clients omit it) but, when present, must
+    //     equal the caller's role in their own users doc.
+    //     An account that signs in with a phone number has no email: it sends ''.
     //   • Update/Delete: Super Admin only. Business users can never mutate a ticket
     //     (protects status, priority and adminResponse from tampering).
+    function validTicketText(d) {
+      return d.subject is string && d.subject.trim().size() > 0 && d.subject.size() <= 300
+        && d.description is string && d.description.trim().size() > 0 && d.description.size() <= 10000
+        && d.category is string && d.category.size() <= 60
+        && d.priority in ['low', 'medium', 'high', 'urgent']
+        && d.createdAt == request.time;
+    }
     match /supportTickets/{ticketId} {
       allow read: if request.auth != null && (
         isSuperAdmin() ||
-        (getUserData() != null && resource.data.tenantId == getUserData().tenantId)
+        (getUserData() != null
+          && resource.data.tenantId == getUserData().tenantId
+          && resource.data.userId == request.auth.uid)
       );
       allow create: if request.auth != null && getUserData() != null
         && request.resource.data.tenantId == getUserData().tenantId
         && request.resource.data.userId == request.auth.uid
-        && request.resource.data.userEmail == request.auth.token.email
+        && request.resource.data.userEmail == request.auth.token.get('email', '')
         && request.resource.data.status == 'open'
-        && !('adminResponse' in request.resource.data);
+        && validTicketText(request.resource.data)
+        && !('adminResponse' in request.resource.data)
+        && (!('userRole' in request.resource.data)
+            || request.resource.data.userRole == getUserData().role);
       allow update, delete: if request.auth != null && isSuperAdmin();
     }
 
@@ -414,6 +445,9 @@ service cloud.firestore {
 
       match /payments/{payId} {
         allow read, write: if request.auth != null && isMasterTenant() && isAdminOrAnalyst();
+        // A rep reads their own customers' payments: their payment target counts them.
+        allow read: if request.auth != null && isSales()
+          && isRepsCustomer('master', rId, get(/databases/$(database)/documents/retailers/$(rId)).data);
       }
       match /notes/{noteId} {
         allow read, write: if request.auth != null && isMasterTenant() && isAdminOrAnalyst();
@@ -856,6 +890,9 @@ service cloud.firestore {
         match /payments/{payId} {
           allow read, write: if request.auth != null &&
             isTenantMember(tenantId) && isAdminOrAnalyst();
+          // A rep reads their own customers' payments: their payment target counts them.
+          allow read: if request.auth != null && isSales()
+            && isRepsCustomer(tenantId, rId, get(/databases/$(database)/documents/tenants/$(tenantId)/retailers/$(rId)).data);
         }
         match /notes/{noteId} {
           allow read, write: if request.auth != null &&

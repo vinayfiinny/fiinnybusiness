@@ -11,6 +11,8 @@ import '../../widgets/ui.dart';
 import '../auth/auth_repository.dart';
 import '../customers/customer.dart';
 import '../customers/customers_repository.dart';
+import '../support/support_models.dart';
+import '../support/support_screen.dart';
 import 'day_sessions.dart';
 import 'field_sales_models.dart';
 import 'field_sales_repository.dart';
@@ -18,6 +20,7 @@ import 'location_field.dart';
 import 'location_service.dart';
 import 'month_bar.dart';
 import 'reports_tab.dart';
+import 'sales_input.dart';
 import 'store_screen.dart';
 import 'targets_tab.dart';
 
@@ -123,6 +126,12 @@ class _FieldSalesScreenState extends ConsumerState<FieldSalesScreen> {
                 ),
                 const SizedBox(width: 8),
                 Text(fmtDateKey(today), style: AppText.label),
+                IconButton(
+                  tooltip: 'Report a problem',
+                  icon: const Icon(Icons.support_agent_rounded),
+                  onPressed: () =>
+                      reportProblem(context, category: fieldSalesCategory),
+                ),
               ]),
             ),
             TabBar(
@@ -557,8 +566,10 @@ class _VisitSheetState extends ConsumerState<_VisitSheet> {
         .toList();
     final selected = options.where((o) => o.$1 == _partyId).firstOrNull;
     final ready = _party == _Party.store
-        ? _storeFields.name.text.trim().isNotEmpty
+        ? _storeFields.ok
         : selected != null;
+    final amountsOk = isAmountOk(_order.text, maxVisitAmount) &&
+        isAmountOk(_collected.text, maxVisitAmount);
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -668,12 +679,19 @@ class _VisitSheetState extends ConsumerState<_VisitSheet> {
             ),
           ],
           const SizedBox(height: 12),
-          Row(children: [
-            Expanded(
-                child: AmountField(controller: _order, label: 'Order value')),
-            const SizedBox(width: 10),
-            Expanded(
-                child: AmountField(controller: _collected, label: 'Collected')),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            for (final (i, c) in [_order, _collected].indexed) ...[
+              if (i > 0) const SizedBox(width: 10),
+              Expanded(
+                  child: AmountField(
+                      controller: c,
+                      label: i == 0 ? 'Order value' : 'Collected',
+                      formatters: rupeeInput,
+                      error: isAmountOk(c.text, maxVisitAmount)
+                          ? null
+                          : 'Enter an amount up to ${fmtInr(maxVisitAmount)}.',
+                      onChanged: (_) => setState(() {}))),
+            ],
           ]),
           const SizedBox(height: 12),
           OutlinedButton.icon(
@@ -706,7 +724,7 @@ class _VisitSheetState extends ConsumerState<_VisitSheet> {
             label: 'Save visit',
             icon: Icons.add_location_alt_rounded,
             busy: _saving,
-            onPressed: ready ? () => _save(selected) : null,
+            onPressed: ready && amountsOk ? () => _save(selected) : null,
           ),
         ],
       ),
@@ -928,23 +946,36 @@ class _StoreFields {
       phone: _phone.text,
       area: _area.text);
 
-  List<Widget> build(VoidCallback onNameChanged) => [
+  bool get ok => isShopNameOk(name.text) && isMobileOk(_phone.text);
+
+  List<Widget> build(VoidCallback onChanged) => [
         const SizedBox(height: 8),
         TextField(
             controller: name,
             maxLength: 120,
-            decoration:
-                const InputDecoration(labelText: 'Shop / business name *'),
-            onChanged: (_) => onNameChanged()),
+            decoration: InputDecoration(
+                labelText: 'Shop / business name *',
+                errorText: name.text.trim().isEmpty || isShopNameOk(name.text)
+                    ? null
+                    : shopNameProblem,
+                errorMaxLines: 2),
+            onChanged: (_) => onChanged()),
         TextField(
             controller: _contact,
             maxLength: 80,
+            inputFormatters: personInput,
             decoration: const InputDecoration(labelText: 'Contact person')),
         TextField(
             controller: _phone,
-            maxLength: 15,
+            inputFormatters: mobileInput,
             keyboardType: TextInputType.phone,
-            decoration: const InputDecoration(labelText: 'Phone')),
+            decoration: InputDecoration(
+                labelText: 'Phone',
+                helperText: '10-digit mobile number',
+                errorText: isMobileOk(_phone.text) ? null : phoneProblem,
+                errorMaxLines: 2),
+            onChanged: (_) => onChanged()),
+        const SizedBox(height: 10),
         TextField(
             controller: _area,
             maxLength: 80,
@@ -1022,7 +1053,7 @@ class _LeadSheetState extends ConsumerState<_LeadSheet> {
             label: widget.lead == null ? 'Save lead' : 'Save changes',
             icon: Icons.person_add_alt_1_rounded,
             busy: _saving,
-            onPressed: _store.name.text.trim().isEmpty ? null : _save,
+            onPressed: _store.ok ? _save : null,
           ),
         ],
       ),
@@ -1227,7 +1258,7 @@ class _ExpensesTabState extends ConsumerState<_ExpensesTab> {
                     onPressed: () => _edit(null), child: const Text('Cancel')),
             ]),
             const SizedBox(height: 10),
-            Row(children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(
                 child: DropdownButtonFormField<String>(
                   key: ValueKey(_editing),
@@ -1246,6 +1277,10 @@ class _ExpensesTabState extends ConsumerState<_ExpensesTab> {
                   child: AmountField(
                       controller: _amountCtl,
                       label: 'Amount',
+                      formatters: rupeeInput,
+                      error: isAmountOk(_amountCtl.text, maxExpense)
+                          ? null
+                          : 'Enter an amount up to ${fmtInr(maxExpense)}.',
                       onChanged: (_) => setState(() {}))),
             ]),
             const SizedBox(height: 10),
@@ -1274,7 +1309,9 @@ class _ExpensesTabState extends ConsumerState<_ExpensesTab> {
               label: _editing == null ? 'Submit claim' : 'Save changes',
               icon: Icons.receipt_long_rounded,
               busy: _saving,
-              onPressed: repo == null || _amount(_amountCtl.text) == null
+              onPressed: repo == null ||
+                      _amount(_amountCtl.text) == null ||
+                      !isAmountOk(_amountCtl.text, maxExpense)
                   ? null
                   : () async {
                       setState(() => _saving = true);

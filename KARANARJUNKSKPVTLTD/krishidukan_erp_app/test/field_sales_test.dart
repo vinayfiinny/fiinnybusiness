@@ -206,6 +206,9 @@ void main() {
     expect(share(const Rep('a', 'A', assignedRetailers: ['r1', 'gone'], assignedDistricts: ['nashik'])), 1500);
     expect(share(const Rep('b', 'B', assignedDistricts: ['Pune'])), 200);
     expect(share(const Rep('c', 'C')), 0);
+    // A blank district is nobody's, even for a rep saved with a blank one.
+    expect(share(const Rep('d', 'D', assignedDistricts: ['', ' '])), 0);
+    expect(share(const Rep('e', 'E', assignedDistricts: [' PUNE '])), 200);
   });
 
   test('financial year and month steps', () {

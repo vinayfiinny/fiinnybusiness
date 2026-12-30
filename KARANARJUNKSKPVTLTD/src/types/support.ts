@@ -29,7 +29,8 @@ export interface SupportTicket {
     businessName: string;
     userId: string;      // Firebase Auth uid
     userName: string;
-    userEmail: string;
+    userEmail: string;   // '' for accounts that sign in with a phone number
+    userRole?: string;   // missing on older tickets
     // ── Admin-managed fields (written only by the Super Admin) ──
     status: TicketStatus;
     adminResponse?: string;
@@ -39,6 +40,20 @@ export interface SupportTicket {
     updatedAt?: unknown;
 }
 
+// Limits of the create form. firestore.rules allows a little more, and the
+// mobile app uses the same numbers (features/support/support_models.dart).
+export const TICKET_SUBJECT_MAX = 150;
+export const TICKET_DESCRIPTION_MAX = 3000;
+
+/** What is wrong with a ticket as typed, or null when it can be sent. */
+export function ticketProblem(subject: string, description: string): 'subject' | 'description' | null {
+    const s = subject.trim();
+    const d = description.trim();
+    if ((s.match(/\p{L}/gu)?.length ?? 0) < 3 || s.length > TICKET_SUBJECT_MAX) return 'subject';
+    if (d.length < 10 || !/\p{L}/u.test(d) || d.length > TICKET_DESCRIPTION_MAX) return 'description';
+    return null;
+}
+
 // Categories offered in the create-ticket form.
 export const TICKET_CATEGORIES = [
     'Billing & Subscription',
@@ -46,6 +61,7 @@ export const TICKET_CATEGORIES = [
     'Feature Request',
     'Account & Access',
     'Data & Reports',
+    'Field Sales',
     'Other',
 ] as const;
 

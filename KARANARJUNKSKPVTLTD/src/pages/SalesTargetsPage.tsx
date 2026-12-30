@@ -1,13 +1,15 @@
-import { resolveSalesBill } from '../utils/salesReport';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Target, ReceiptText, Wallet, ChevronLeft, ChevronRight, Trophy, Loader2, TrendingUp } from 'lucide-react';
-import { doc, getDoc, getDocs, query, where } from 'firebase/firestore';
+import { onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { getTenantCollection } from '../utils/tenantPath';
+import { useLiveQuery } from '../hooks/useLiveQuery';
+import { useSalesAchieved } from '../hooks/useSalesAchieved';
 import { useSalesTargets } from '../hooks/useSalesTargets';
+import { repCustomerIds, sumFor } from '../utils/salesAchieved';
 import { NO_TARGET } from '../utils/salesTargets';
 import { FS_COLLECTIONS } from '../services/fieldSalesService';
 import { fmtINR } from '../utils/gstCalculator';
@@ -155,14 +157,9 @@ function TargetCard({
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function SalesTargetsPage() {
   const { t } = useTranslation();
-  const { currentUser, tenantId, userRole } = useAuth();
-  const ownVisitsOnly = userRole === 'sales';
+  const { currentUser, tenantId, assignedRetailers, assignedDistricts } = useAuth();
   const navigate = useNavigate();
   const [selectedMonth, setSelectedMonth] = useState(toYM(new Date()));
-
-  const [invoiceAchieved, setInvoiceAchieved] = useState(0);
-  const [paymentAchieved, setPaymentAchieved] = useState(0);
-  const [loadingAchieved, setLoadingAchieved] = useState(false);
 
   const userId = currentUser?.uid ?? '';
 
@@ -170,79 +167,27 @@ export default function SalesTargetsPage() {
   const { targets, loading: loadingTargets } = useSalesTargets(tenantId, selectedMonth);
   const { invoice: invoiceTarget, payment: paymentTarget, carriedFrom } = targets[userId] ?? NO_TARGET;
 
-  // ── Fetch achievements for the selected month ─────────────────────────────
-  useEffect(() => {
-    if (!tenantId || !userId) return;
-    let cancelled = false;
-    setLoadingAchieved(true);
-    setInvoiceAchieved(0);
-    setPaymentAchieved(0);
-    (async () => {
-      try {
-        // Get sales user's scope (districts + assigned retailers)
-        const userSnap = await getDoc(doc(db, 'users', userId));
-        const userData = userSnap.exists() ? userSnap.data() : {};
-        const assignedDistricts: string[] = (userData.assignedDistricts ?? []).map((d: string) => d.toLowerCase());
-        const assignedRetailers: string[] = userData.assignedRetailers ?? [];
+  // ── Live achievements, counted exactly as Team Performance does ───────────
+  const me = useMemo(() => ({ assignedRetailers, assignedDistricts }), [assignedRetailers, assignedDistricts]);
+  const reps = useMemo(() => [me], [me]);
+  const achieved = useSalesAchieved(tenantId, selectedMonth, reps);
+  const customers = useMemo(() => repCustomerIds(me, achieved.retailers), [me, achieved.retailers]);
+  const invoiceAchieved = sumFor(customers, achieved.invoiced);
 
-        // Fetch all retailers to resolve district → retailerIds
-        const retailersSnap = await getDocs(getTenantCollection(db, tenantId, 'retailers'));
-        const scopedRetailerIds = new Set<string>();
-        retailersSnap.docs.forEach(d => {
-          const r = d.data();
-          if (
-            assignedRetailers.includes(d.id) ||
-            assignedDistricts.includes((r.district || '').toLowerCase())
-          ) {
-            scopedRetailerIds.add(d.id);
-          }
-        });
-
-        // salesOrders: filter by invoiceDate prefix (YYYY-MM)
-        const soSnap = await getDocs(getTenantCollection(db, tenantId, 'salesOrders'));
-        let invTotal = 0;
-        soSnap.docs.forEach(d => {
-          const so = d.data();
-          const bill = resolveSalesBill(d.id, so);
-          if (!bill) return;
-          const invDate = bill.date;
-          if (invDate.startsWith(selectedMonth) && scopedRetailerIds.has(so.retailerId ?? '')) {
-            invTotal += bill.netSales;
-          }
-        });
-        // Shown at once, so trouble reading payments cannot blank it.
-        if (!cancelled) setInvoiceAchieved(invTotal);
-
-        // Fetch payments only for the sales user's scoped retailers (tenant-scoped, no collectionGroup).
-        // The rules let only admins and analysts read these. A rep sees what they
-        // collected on their own visits instead, as in the mobile app.
-        let pmtTotal = 0;
-        if (ownVisitsOnly) {
-          const visits = await getDocs(query(
-            getTenantCollection(db, tenantId, FS_COLLECTIONS.visits),
-            where('salesExecutiveId', '==', userId),
-            where('monthKey', '==', selectedMonth),
-          ));
-          visits.docs.forEach(v => { pmtTotal += Number(v.data().collectedAmount ?? 0); });
-        } else {
-          const pmtSnaps = await Promise.all(
-            Array.from(scopedRetailerIds).map(rId => getDocs(getTenantCollection(db, tenantId, 'retailers', rId, 'payments')))
-          );
-          pmtSnaps.forEach(snap => {
-            snap.docs.forEach(pdoc => {
-              const pmtDate: string = pdoc.data().paymentDate || '';
-              if (pmtDate.startsWith(selectedMonth)) {
-                pmtTotal += Number(pdoc.data().amount ?? 0);
-              }
-            });
-          });
-        }
-        if (!cancelled) setPaymentAchieved(pmtTotal);
-      } catch (e) { console.error(e); }
-      finally { if (!cancelled) setLoadingAchieved(false); }
-    })();
-    return () => { cancelled = true; };
-  }, [tenantId, userId, selectedMonth, ownVisitsOnly]);
+  // Where the rules keep customers' payments from a rep, show what they
+  // collected on their own visits and say so.
+  const ownVisitsOnly = achieved.paymentsDenied;
+  const visits = useLiveQuery<number>((ok, fail) => (tenantId && userId && ownVisitsOnly
+    ? onSnapshot(query(
+      getTenantCollection(db, tenantId, FS_COLLECTIONS.visits),
+      where('salesExecutiveId', '==', userId),
+      where('monthKey', '==', selectedMonth),
+    ), snap => ok(snap.docs.map(v => Number(v.data().collectedAmount) || 0)), fail)
+    : null), [tenantId, userId, selectedMonth, ownVisitsOnly]);
+  const paymentAchieved = ownVisitsOnly
+    ? visits.rows.reduce((sum, n) => sum + n, 0)
+    : sumFor(customers, achieved.paid);
+  const failed = achieved.invoicesFailed || achieved.paymentsFailed || Boolean(ownVisitsOnly && visits.error);
 
   const canGoNext = selectedMonth < toYM(new Date());
 
@@ -296,18 +241,22 @@ export default function SalesTargetsPage() {
             label="Invoice Target"
             target={invoiceTarget}
             achieved={invoiceAchieved}
-            loading={loadingTargets || loadingAchieved}
+            loading={loadingTargets || achieved.invoicesLoading}
           />
           <TargetCard
             icon={<Wallet size={16} />}
             label="Payment Received"
             target={paymentTarget}
             achieved={paymentAchieved}
-            loading={loadingTargets || loadingAchieved}
+            loading={loadingTargets || achieved.paymentsLoading || (ownVisitsOnly && visits.loading)}
           />
         </div>
 
-        {ownVisitsOnly && <p className="text-center mt-4">{t('fieldSales.paymentFromVisits')}</p>}
+        {failed && <p className="text-center mt-4" role="alert">{t('fieldSales.achievedFailed')}</p>}
+        {!achieved.invoicesLoading && !failed && customers.size === 0 && (
+          <p className="text-center mt-4">{t('fieldSales.noCustomersAssigned')}</p>
+        )}
+        <p className="text-center mt-4">{t(ownVisitsOnly ? 'fieldSales.paymentFromVisits' : 'fieldSales.targetsHow')}</p>
 
         {/* Motivational footer */}
         <div style={{ textAlign: 'center', marginTop: '2rem', color: 'var(--text-tertiary)', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}>

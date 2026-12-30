@@ -1,17 +1,22 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
     LifeBuoy, Plus, RefreshCw, Loader2, X, Send, Paperclip, ArrowLeft, Calendar, MessageSquare,
 } from 'lucide-react';
-import { collection, addDoc, getDocs, query, where, serverTimestamp } from 'firebase/firestore';
+import { collection, addDoc, onSnapshot, query, where, serverTimestamp } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { useLiveQuery } from '../hooks/useLiveQuery';
 import {
     SUPPORT_TICKETS_COLLECTION,
     TICKET_CATEGORIES,
+    TICKET_DESCRIPTION_MAX,
     TICKET_PRIORITY_OPTIONS,
+    TICKET_SUBJECT_MAX,
+    ticketProblem,
     type SupportTicket,
     type TicketPriority,
     type TicketStatus,
@@ -69,6 +74,8 @@ const fieldLabel: React.CSSProperties = {
 
 // Attachments are capped so a stray large upload can't bloat the bucket.
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB
+const ATTACHMENT_TYPES = '.jpg,.jpeg,.png,.webp,.gif,.heic,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt';
+const attachable = (name: string) => ATTACHMENT_TYPES.split(',').some(ext => name.toLowerCase().endsWith(ext));
 
 interface FormState {
     subject: string;
@@ -82,40 +89,34 @@ const EMPTY_FORM: FormState = {
 };
 
 export default function SupportTicketsPage() {
-    const { currentUser, userName, tenantId, tenantData } = useAuth();
+    const { t } = useTranslation();
+    const { currentUser, userName, userRole, tenantId, tenantData, isImpersonating } = useAuth();
+    // Field Sales links here with ?category=Field+Sales&new=1.
+    const [params] = useSearchParams();
+    const askedCategory = TICKET_CATEGORIES.find(c => c === params.get('category'));
     const { showToast } = useToast();
 
-    const [tickets, setTickets] = useState<SupportTicket[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState(false);
     const [creating, setCreating] = useState(false);
-    const [showCreate, setShowCreate] = useState(false);
-    const [selected, setSelected] = useState<SupportTicket | null>(null);
+    const [showCreate, setShowCreate] = useState(() => params.get('new') === '1' && !isImpersonating);
+    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [attempt, setAttempt] = useState(0);
+    const uid = currentUser?.uid;
 
-    // Load this tenant's tickets. Rules restrict reads to the caller's own tenant,
-    // so a simple tenantId equality query is provably safe. Sorted client-side
-    // (newest first) to avoid needing a composite index.
-    const loadTickets = useCallback(async () => {
-        if (!tenantId) return;
-        setLoading(true);
-        setError(false);
-        try {
-            const snap = await getDocs(query(
-                collection(db, SUPPORT_TICKETS_COLLECTION),
-                where('tenantId', '==', tenantId),
-            ));
-            const rows = snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<SupportTicket, 'id'>) }));
-            rows.sort((a, b) => tsToMillis(b.createdAt) - tsToMillis(a.createdAt));
-            setTickets(rows);
-        } catch {
-            setError(true);
-            showToast('Failed to load your support tickets.', 'error');
-        } finally {
-            setLoading(false);
-        }
-    }, [tenantId, showToast]);
-
-    useEffect(() => { loadTickets(); }, [loadTickets]);
+    // This user's own tickets, live, so a reply shows without reloading. The rules
+    // allow a user only the tickets they raised, so both filters are required.
+    // Sorted here (newest first): equality filters alone need no composite index.
+    const { rows, loading, error } = useLiveQuery<SupportTicket>((ok, fail) => (tenantId && uid
+        ? onSnapshot(query(
+            collection(db, SUPPORT_TICKETS_COLLECTION),
+            where('tenantId', '==', tenantId),
+            where('userId', '==', uid),
+        ), snap => ok(snap.docs.map(d => ({
+            ...(d.data({ serverTimestamps: 'estimate' }) as Omit<SupportTicket, 'id'>), id: d.id,
+        }))), fail)
+        : null), [tenantId, uid, attempt]);
+    const tickets = useMemo(() => [...rows].sort((a, b) => tsToMillis(b.createdAt) - tsToMillis(a.createdAt)), [rows]);
+    const selected = tickets.find(tk => tk.id === selectedId) ?? null;
+    const loadTickets = () => setAttempt(n => n + 1);
 
     // Create a ticket. All identity fields are captured from AuthContext here and
     // enforced immutable in firestore.rules — the form never exposes them.
@@ -124,6 +125,11 @@ export default function SupportTicketsPage() {
             showToast('You must be signed in to raise a ticket.', 'error');
             return;
         }
+        if (isImpersonating) {
+            showToast(t('supportTickets.businessView'), 'error');
+            return;
+        }
+        if (creating || ticketProblem(form.subject, form.description)) return;
         setCreating(true);
         try {
             let attachmentUrl: string | undefined;
@@ -131,9 +137,15 @@ export default function SupportTicketsPage() {
             if (file) {
                 const safeName = file.name.replace(/[^a-zA-Z0-9.]/g, '_');
                 const path = `tenants/${tenantId}/supportTickets/${Date.now()}_${safeName}`;
-                const snap = await uploadBytes(storageRef(storage, path), file);
-                attachmentUrl = await getDownloadURL(snap.ref);
-                attachmentName = file.name;
+                try {
+                    const snap = await uploadBytes(storageRef(storage, path), file);
+                    attachmentUrl = await getDownloadURL(snap.ref);
+                    attachmentName = file.name;
+                } catch {
+                    showToast(t('supportTickets.uploadFailed'), 'error');
+                    setCreating(false);
+                    return false;
+                }
             }
             const payload = {
                 subject: form.subject.trim(),
@@ -147,6 +159,7 @@ export default function SupportTicketsPage() {
                 userId: currentUser.uid,
                 userName: userName || currentUser.displayName || currentUser.email?.split('@')[0] || 'Member',
                 userEmail: currentUser.email || '',
+                ...(userRole ? { userRole } : {}),
                 ...(attachmentUrl ? { attachmentUrl, attachmentName } : {}),
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
@@ -154,7 +167,6 @@ export default function SupportTicketsPage() {
             await addDoc(collection(db, SUPPORT_TICKETS_COLLECTION), payload);
             showToast('Support ticket submitted. Our team will get back to you.', 'success');
             setCreating(false);
-            await loadTickets();
             return true;
         } catch {
             showToast('Failed to submit your ticket. Please try again.', 'error');
@@ -178,7 +190,7 @@ export default function SupportTicketsPage() {
                         Raise an issue or request with the KaranArjun ERP team and track its progress.
                     </p>
                 </div>
-                <button onClick={() => setShowCreate(true)} className="btn btn-primary"
+                <button onClick={() => setShowCreate(true)} disabled={isImpersonating} title={isImpersonating ? t('supportTickets.businessView') : undefined} className="btn btn-primary"
                     style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.9rem' }}>
                     <Plus size={16} /> Create Support Ticket
                 </button>
@@ -223,7 +235,7 @@ export default function SupportTicketsPage() {
                                 const st = STATUS_BADGE[tk.status] ?? STATUS_BADGE.open;
                                 const pr = PRIORITY_BADGE[tk.priority] ?? PRIORITY_BADGE.medium;
                                 return (
-                                    <tr key={tk.id} onClick={() => setSelected(tk)}
+                                    <tr key={tk.id} onClick={() => setSelectedId(tk.id)}
                                         style={{ borderTop: '1px solid var(--surface-border)', cursor: 'pointer' }}>
                                         <td style={{ ...tdStyle, fontWeight: 600, color: 'var(--text-primary)' }}>
                                             {tk.subject}
@@ -255,6 +267,7 @@ export default function SupportTicketsPage() {
                 <CreateTicketModal
                     saving={creating}
                     maxBytes={MAX_ATTACHMENT_BYTES}
+                    category={askedCategory ?? EMPTY_FORM.category}
                     onSubmit={async (form, file) => {
                         const ok = await createTicket(form, file);
                         if (ok) setShowCreate(false);
@@ -265,7 +278,7 @@ export default function SupportTicketsPage() {
 
             {/* Detail modal (existing ticket) */}
             {selected && (
-                <TicketDetailModal ticket={selected} onClose={() => setSelected(null)} />
+                <TicketDetailModal ticket={selected} onClose={() => setSelectedId(null)} />
             )}
         </div>
     );
@@ -276,28 +289,35 @@ const tdStyle: React.CSSProperties = { padding: '0.75rem 1.1rem', verticalAlign:
 
 // ─── Create ticket modal ──────────────────────────────────────────────────────
 function CreateTicketModal({
-    saving, maxBytes, onSubmit, onClose,
+    saving, maxBytes, category, onSubmit, onClose: close,
 }: {
     saving: boolean;
     maxBytes: number;
+    category: string;
     onSubmit: (form: FormState, file: File | null) => void;
     onClose: () => void;
 }) {
-    const [form, setForm] = useState<FormState>(EMPTY_FORM);
+    const { t } = useTranslation();
+    const [form, setForm] = useState<FormState>({ ...EMPTY_FORM, category });
     const [file, setFile] = useState<File | null>(null);
     const [fileError, setFileError] = useState<string | null>(null);
     const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setForm(prev => ({ ...prev, [k]: v }));
 
-    const validate = (): string | null => {
-        if (!form.subject.trim()) return 'Subject is required.';
-        if (!form.category.trim()) return 'Category is required.';
-        if (!form.description.trim()) return 'Description is required.';
-        return null;
+    const problem = ticketProblem(form.subject, form.description);
+    const validationError = problem ? t(`supportTickets.${problem}`) : null;
+    // A stray click outside must not lose a typed ticket or one being sent.
+    const onClose = () => {
+        if (saving) return;
+        const typed = form.subject.trim() || form.description.trim() || file;
+        if (!typed || window.confirm(t('supportTickets.discard'))) close();
     };
-    const validationError = validate();
 
     const onPickFile = (f: File | null) => {
         setFileError(null);
+        if (f && !attachable(f.name)) {
+            setFileError(t('supportTickets.fileType'));
+            return;
+        }
         if (f && f.size > maxBytes) {
             setFileError(`Attachment must be under ${Math.round(maxBytes / (1024 * 1024))} MB.`);
             return;
@@ -321,7 +341,7 @@ function CreateTicketModal({
                 </div>
 
                 <label style={fieldLabel}>Subject *</label>
-                <input className="input-field" style={{ width: '100%', marginBottom: '1rem' }} value={form.subject}
+                <input className="input-field" style={{ width: '100%', marginBottom: '1rem' }} value={form.subject} maxLength={TICKET_SUBJECT_MAX}
                     placeholder="e.g. GST invoice total is calculating wrong" onChange={e => set('subject', e.target.value)} />
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
@@ -340,13 +360,14 @@ function CreateTicketModal({
                 </div>
 
                 <label style={fieldLabel}>Description *</label>
-                <textarea className="input-field" style={{ width: '100%', minHeight: '120px', resize: 'vertical', marginBottom: '1rem' }} value={form.description}
+                <textarea className="input-field" style={{ width: '100%', minHeight: '120px', resize: 'vertical', marginBottom: '1rem' }} value={form.description} maxLength={TICKET_DESCRIPTION_MAX}
                     placeholder="Explain what happened, what you expected, and any steps to reproduce." onChange={e => set('description', e.target.value)} />
 
                 <label style={fieldLabel}>Attachment (optional)</label>
                 <label className="btn btn-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', cursor: 'pointer' }}>
                     <Paperclip size={15} /> {file ? 'Change file' : 'Attach a file'}
-                    <input type="file" style={{ display: 'none' }} onChange={e => onPickFile(e.target.files?.[0] ?? null)} />
+                    <input type="file" accept={ATTACHMENT_TYPES} style={{ display: 'none' }}
+                        onChange={e => { onPickFile(e.target.files?.[0] ?? null); e.target.value = ''; }} />
                 </label>
                 {file && (
                     <span style={{ marginLeft: '0.6rem', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
@@ -378,6 +399,8 @@ function CreateTicketModal({
 
 // ─── Ticket detail modal (read-only for the business user) ────────────────────
 function TicketDetailModal({ ticket, onClose }: { ticket: SupportTicket; onClose: () => void }) {
+    const { t } = useTranslation();
+    const finished = ticket.status === 'resolved' || ticket.status === 'closed';
     const st = STATUS_BADGE[ticket.status] ?? STATUS_BADGE.open;
     const pr = PRIORITY_BADGE[ticket.priority] ?? PRIORITY_BADGE.medium;
     return (
@@ -423,7 +446,7 @@ function TicketDetailModal({ ticket, onClose }: { ticket: SupportTicket; onClose
                     </div>
                 ) : (
                     <div style={{ fontSize: '0.82rem', color: 'var(--text-tertiary)', fontStyle: 'italic' }}>
-                        No response yet. Our team will reply here.
+                        {finished ? t('supportTickets.closedNoReply') : 'No response yet. Our team will reply here.'}
                     </div>
                 )}
             </div>

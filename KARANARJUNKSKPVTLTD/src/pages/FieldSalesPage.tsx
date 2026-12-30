@@ -4,9 +4,10 @@
 // enforce the same). See services/fieldSalesService.ts.
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { getDocs } from 'firebase/firestore';
 import {
-    MapPin, Play, Square, Plus, Users, CalendarCheck, Wallet, Route, Loader2, ChevronLeft, ChevronRight, Trash2, X,
+    MapPin, Play, Square, Plus, Users, CalendarCheck, Wallet, Route, Loader2, ChevronLeft, ChevronRight, Trash2, X, LifeBuoy,
 } from 'lucide-react';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
@@ -26,8 +27,11 @@ import {
     type SalesVisit, type VisitPurpose,
 } from '../services/fieldSalesService';
 import { useSalesTargets } from '../hooks/useSalesTargets';
+import { repCustomerIds } from '../utils/salesAchieved';
+import { MAX_EXPENSE, MAX_VISIT_AMOUNT, isAmountOk, isMobileOk, isShopNameOk, personText, toAmount } from '../utils/salesInput';
 import { NO_TARGET, previousMonth } from '../utils/salesTargets';
 import { DailySessions, SessionStops } from '../components/fieldSales/DailySessions';
+import { AmountField, PhoneField } from '../components/fieldSales/Inputs';
 import { LocationField } from '../components/fieldSales/LocationField';
 import './FieldSales.css';
 
@@ -76,15 +80,14 @@ export default function FieldSalesPage() {
         if (!tenantId) return;
         let cancelled = false;
         getDocs(getTenantCollection(db, tenantId, 'retailers')).then(snap => {
-            const districts = (assignedDistricts ?? []).map(d => d.toLowerCase());
-            const ids = assignedRetailers ?? [];
+            const mine = repCustomerIds({ assignedRetailers, assignedDistricts }, snap.docs.map(d => ({ ...d.data(), id: d.id })));
             const rows = snap.docs
                 .map(d => {
                     const r = d.data() as { name?: string; district?: string; isDeleted?: boolean; deleted?: boolean };
                     return { id: d.id, name: r.name || '—', district: r.district || '', deleted: r.isDeleted === true || r.deleted === true };
                 })
                 .filter(r => !r.deleted)
-                .filter(r => ids.includes(r.id) || districts.includes(r.district.toLowerCase()))
+                .filter(r => mine.has(r.id))
                 .map(({ id, name, district }) => ({ id, name, district }))
                 .sort((a, b) => a.name.localeCompare(b.name));
             if (!cancelled) setCustomers(rows);
@@ -158,6 +161,9 @@ export default function FieldSalesPage() {
                     <h1 className="fs-title">{t('fieldSales.title')}</h1>
                     <p className="fs-sub">{t('fieldSales.subtitle')}</p>
                 </div>
+                <Link className="btn btn-secondary" to="/support?new=1&category=Field+Sales">
+                    <LifeBuoy size={16} /> {t('fieldSales.reportProblem')}
+                </Link>
             </header>
 
             {loadError && <div className="fs-alert" role="alert">{t('fieldSales.errors.loadFailed')}</div>}
@@ -416,7 +422,8 @@ function VisitModal({ me, session, customers, leads, onClose, onError }: {
     const filtered = (q ? options.filter(o => o.name.toLowerCase().includes(q) || o.meta.toLowerCase().includes(q)) : options).slice(0, 50);
     const selected = options.find(o => o.id === partyId) ?? null;
 
-    const ready = kind === 'store' ? store.name.trim() !== '' : selected !== null;
+    const ready = (kind === 'store' ? isShopNameOk(store.name) && isMobileOk(store.phone) : selected !== null)
+        && isAmountOk(orderValue, MAX_VISIT_AMOUNT) && isAmountOk(collected, MAX_VISIT_AMOUNT);
 
     const submit = async (e: FormEvent) => {
         e.preventDefault();
@@ -461,13 +468,18 @@ function VisitModal({ me, session, customers, leads, onClose, onError }: {
                 </div>
                 {kind === 'store' ? (
                     <div className="fs-grid2">
-                        {([['name', 120], ['contactPerson', 80], ['phone', 15], ['area', 80]] as const).map(([k, max]) => (
+                        {([['name', 120], ['contactPerson', 80], ['phone', 10], ['area', 80]] as const).map(([k, max]) => (k === 'phone' ? (
+                            <PhoneField key={k} label={t('fieldSales.leads.phone')} value={store.phone}
+                                onChange={v => setStore(old => ({ ...old, phone: v }))} />
+                        ) : (
                             <label key={k} className="fs-field">
                                 <span>{t(`fieldSales.leads.${k === 'contactPerson' ? 'contact' : k}`)}{k === 'name' && ' *'}</span>
-                                <input className="fs-input" type={k === 'phone' ? 'tel' : 'text'} maxLength={max} value={store[k]}
-                                    onChange={e => setStore(v => ({ ...v, [k]: e.target.value }))} />
+                                <input className="fs-input" maxLength={max} value={store[k]}
+                                    onChange={e => { const v = e.target.value; setStore(old => ({ ...old, [k]: k === 'contactPerson' ? personText(v) : v })); }} />
+                                {k === 'name' && store.name.trim() !== '' && !isShopNameOk(store.name)
+                                    && <span className="fs-field-error">{t('fieldSales.check.shopName')}</span>}
                             </label>
-                        ))}
+                        )))}
                     </div>
                 ) : (<>
                     <label className="fs-field">
@@ -501,17 +513,11 @@ function VisitModal({ me, session, customers, leads, onClose, onError }: {
                             </select>
                         </label>
                     )}
-                    <label className="fs-field">
-                        <span>{t('fieldSales.visit.orderValue')}</span>
-                        <input className="fs-input" inputMode="decimal" value={orderValue} onChange={e => setOrderValue(e.target.value)} placeholder="0" />
-                    </label>
-                    <label className="fs-field">
-                        <span>{t('fieldSales.visit.collectedAmount')}</span>
-                        <input className="fs-input" inputMode="decimal" value={collected} onChange={e => setCollected(e.target.value)} placeholder="0" />
-                    </label>
+                    <AmountField label={t('fieldSales.visit.orderValue')} value={orderValue} onChange={setOrderValue} max={MAX_VISIT_AMOUNT} />
+                    <AmountField label={t('fieldSales.visit.collectedAmount')} value={collected} onChange={setCollected} max={MAX_VISIT_AMOUNT} />
                     <label className="fs-field">
                         <span>{t('fieldSales.visit.followUp')}</span>
-                        <input className="fs-input" type="date" value={followUp} min={istDateKey()} onChange={e => setFollowUp(e.target.value)} />
+                        <input className="fs-input" type="date" value={followUp} min={istDateKey()} max={istDaysAgo(-365)} onChange={e => setFollowUp(e.target.value)} />
                     </label>
                 </div>
                 <label className="fs-field">
@@ -526,11 +532,6 @@ function VisitModal({ me, session, customers, leads, onClose, onError }: {
     );
 }
 
-function toAmount(s: string): number | null {
-    const n = Number(s.replace(/,/g, ''));
-    return s.trim() && Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
-}
-
 function LeadModal({ me, session, onClose, onError }: { me: Actor; session: DaySession | null; onClose: () => void; onError: (e: unknown) => void }) {
     const { t } = useTranslation();
     const { tenantId } = useAuth();
@@ -538,11 +539,12 @@ function LeadModal({ me, session, onClose, onError }: { me: Actor; session: DayS
     const [form, setForm] = useState<LeadInput>({ name: '', contactPerson: '', phone: '', area: '', status: 'new', notes: '' });
     const [fix, setFix] = useState<GeoFix | null>(null);
     const [saving, setSaving] = useState(false);
+    const ready = isShopNameOk(form.name) && isMobileOk(form.phone);
     const set = (k: keyof LeadInput) => (e: { target: { value: string } }) => setForm(f => ({ ...f, [k]: e.target.value }));
 
     const submit = async (e: FormEvent) => {
         e.preventDefault();
-        if (!tenantId || !form.name.trim()) return;
+        if (!tenantId || !ready) return;
         setSaving(true);
         try {
             const place = fix ?? (await acquireFix()).fix;
@@ -559,16 +561,15 @@ function LeadModal({ me, session, onClose, onError }: { me: Actor; session: DayS
                 <label className="fs-field">
                     <span>{t('fieldSales.leads.name')} *</span>
                     <input className="fs-input" required maxLength={120} value={form.name} onChange={set('name')} />
+                    {form.name.trim() !== '' && !isShopNameOk(form.name) && <span className="fs-field-error">{t('fieldSales.check.shopName')}</span>}
                 </label>
                 <div className="fs-grid2">
                     <label className="fs-field">
                         <span>{t('fieldSales.leads.contact')}</span>
-                        <input className="fs-input" maxLength={80} value={form.contactPerson} onChange={set('contactPerson')} />
+                        <input className="fs-input" maxLength={80} value={form.contactPerson}
+                            onChange={e => { const v = personText(e.target.value); setForm(f => ({ ...f, contactPerson: v })); }} />
                     </label>
-                    <label className="fs-field">
-                        <span>{t('fieldSales.leads.phone')}</span>
-                        <input className="fs-input" type="tel" maxLength={15} value={form.phone} onChange={set('phone')} />
-                    </label>
+                    <PhoneField label={t('fieldSales.leads.phone')} value={form.phone} onChange={v => setForm(f => ({ ...f, phone: v }))} />
                     <label className="fs-field">
                         <span>{t('fieldSales.leads.area')}</span>
                         <input className="fs-input" maxLength={80} value={form.area} onChange={set('area')} />
@@ -585,7 +586,7 @@ function LeadModal({ me, session, onClose, onError }: { me: Actor; session: DayS
                     <span>{t('fieldSales.visit.notes')}</span>
                     <textarea className="fs-input" rows={3} maxLength={1000} value={form.notes} onChange={set('notes')} />
                 </label>
-                <button type="submit" className="btn btn-primary" disabled={!form.name.trim() || saving}>
+                <button type="submit" className="btn btn-primary" disabled={!ready || saving}>
                     {saving ? <Loader2 size={16} className="fs-spin" /> : <Plus size={16} />} {t('fieldSales.leads.save')}
                 </button>
             </form>
@@ -671,7 +672,7 @@ function ExpensesTab({ me, rows, onError }: { me: Actor; rows: SalesExpense[]; o
     const submit = async (e: FormEvent) => {
         e.preventDefault();
         const value = toAmount(amount);
-        if (!tenantId || !value) return;
+        if (!tenantId || !value || value > MAX_EXPENSE) return;
         setSaving(true);
         try {
             await fileExpense(db, tenantId, me, { dateKey, category, amount: value, note });
@@ -694,7 +695,7 @@ function ExpensesTab({ me, rows, onError }: { me: Actor; rows: SalesExpense[]; o
                 <div className="fs-grid2">
                     <label className="fs-field">
                         <span>{t('fieldSales.expenses.date')}</span>
-                        <input className="fs-input" type="date" max={istDateKey()} value={dateKey} onChange={e => setDateKey(e.target.value)} required />
+                        <input className="fs-input" type="date" min={istDaysAgo(60)} max={istDateKey()} value={dateKey} onChange={e => setDateKey(e.target.value)} required />
                     </label>
                     <label className="fs-field">
                         <span>{t('fieldSales.expenses.category')}</span>
@@ -702,16 +703,13 @@ function ExpensesTab({ me, rows, onError }: { me: Actor; rows: SalesExpense[]; o
                             {EXPENSE_CATEGORIES.map(c => <option key={c} value={c}>{t(`fieldSales.expenseCategory.${c}`)}</option>)}
                         </select>
                     </label>
-                    <label className="fs-field">
-                        <span>{t('fieldSales.expenses.amount')} *</span>
-                        <input className="fs-input" inputMode="decimal" required value={amount} onChange={e => setAmount(e.target.value)} placeholder="0" />
-                    </label>
+                    <AmountField required label={t('fieldSales.expenses.amount')} value={amount} onChange={setAmount} max={MAX_EXPENSE} />
                     <label className="fs-field">
                         <span>{t('fieldSales.expenses.note')}</span>
                         <input className="fs-input" maxLength={300} value={note} onChange={e => setNote(e.target.value)} />
                     </label>
                 </div>
-                <button type="submit" className="btn btn-primary" disabled={!toAmount(amount) || saving}>
+                <button type="submit" className="btn btn-primary" disabled={!toAmount(amount) || !isAmountOk(amount, MAX_EXPENSE) || saving}>
                     {saving ? <Loader2 size={16} className="fs-spin" /> : <Plus size={16} />} {t('fieldSales.expenses.submit')}
                 </button>
             </form>

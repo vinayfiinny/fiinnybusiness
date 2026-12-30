@@ -401,6 +401,7 @@ Future<String?> _askReason(BuildContext context) {
       title: const Text('Reject claim'),
       content: TextField(
         controller: ctl,
+        maxLength: 300,
         decoration: const InputDecoration(labelText: 'Reason (optional)'),
       ),
       actions: [

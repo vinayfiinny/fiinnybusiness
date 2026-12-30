@@ -1,5 +1,6 @@
 import { billBalance } from '../utils/customerLedger';
 import { salesReportDate } from '../utils/salesReport';
+import { erpDateKey } from '../utils/dateRanges';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -664,6 +665,7 @@ export default function WorklistDetailsPage() {
                 // treated as unallocated in the Link Payment modal.
                 await addDoc(getTenantCollection(db, tenantId, 'retailers', id, 'payments'), {
                     amount: newlyPaid,
+                    paymentDate: erpDateKey(),
                     notes: `Quick mark Paid — Order ${so.orderNumber || soId.slice(-6)}`,
                     orderId: soId,
                     linkedOrderIds: [soId],
@@ -894,6 +896,7 @@ export default function WorklistDetailsPage() {
             // treated as unallocated in the Link Payment modal.
             await addDoc(getTenantCollection(db, tenantId!, 'retailers', id, 'payments'), {
                 amount: amount,
+                paymentDate: erpDateKey(),
                 notes: `Quick Payment for Order ${quickPaidOrder.id.substring(0, 5)}: ${quickPaidRemark}`,
                 orderId: quickPaidOrder.id,
                 linkedOrderIds: [],

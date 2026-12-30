@@ -53,11 +53,15 @@ class AmountField extends StatelessWidget {
     this.helper,
     this.autofocus = false,
     this.enabled = true,
+    this.error,
+    this.formatters,
   });
 
   final TextEditingController controller;
   final String label;
   final String? prefix;
+  final String? error;
+  final List<TextInputFormatter>? formatters;
   final ValueChanged<String>? onChanged;
   final String? helper;
   final bool autofocus;
@@ -70,12 +74,14 @@ class AmountField extends StatelessWidget {
       enabled: enabled,
       autofocus: autofocus,
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      inputFormatters: decimalInput,
+      inputFormatters: formatters ?? decimalInput,
       style: kTabular.copyWith(fontSize: 15),
       decoration: InputDecoration(
         labelText: label,
         prefixText: prefix,
         helperText: helper,
+        errorText: error,
+        errorMaxLines: 2,
         isDense: true,
       ),
       onChanged: onChanged,

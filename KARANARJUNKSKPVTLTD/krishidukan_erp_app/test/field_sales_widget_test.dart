@@ -336,6 +336,8 @@ void main() {
     await tester.tap(find.text('New store'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Shop / business name *'), 'Om Agro');
+    await tester.enterText(find.widgetWithText(TextField, 'Contact person'), 'Ravi 22');
+    await tester.enterText(find.widgetWithText(TextField, 'Phone'), 'call +91 98765 43210');
     final sheet = find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first;
     await tester.scrollUntilVisible(find.text('Fetch location'), 150, scrollable: sheet);
     await tester.tap(find.text('Fetch location'));
@@ -348,7 +350,51 @@ void main() {
     await tester.pumpAndSettle();
     final saved = repo.logged.single;
     expect((saved.store!.name, saved.fix!.lng, saved.isLead), ('Om Agro', 73.79, true));
+    expect((saved.store!.contactPerson, saved.store!.phone), ('Ravi ', '9876543210'));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a bad phone, name or amount cannot be saved', (tester) async {
+    final repo = _Repo();
+    await tester.pumpWidget(_app(const FieldSalesScreen(), _rep, repo: repo));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Log visit'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New store'));
+    await tester.pumpAndSettle();
+    final name = find.widgetWithText(TextField, 'Shop / business name *');
+    final phone = find.widgetWithText(TextField, 'Phone');
+    final sheet = find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first;
+    VoidCallback? save() => tester
+        .widgetList<FilledButton>(find.descendant(of: find.byType(BottomSheet), matching: find.byType(FilledButton), skipOffstage: false))
+        .last
+        .onPressed;
+    await tester.enterText(name, '123');
+    await tester.enterText(phone, '98765');
+    await tester.pump();
+    expect(find.textContaining('with at least 2 characters'), findsOneWidget);
+    expect(find.textContaining('10-digit mobile number that starts'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Save visit'), 150, scrollable: sheet);
+    expect(save(), isNull);
+    final collected = find.widgetWithText(TextField, 'Collected', skipOffstage: false);
+    await tester.ensureVisible(collected);
+    await tester.enterText(collected, '-500');
+    await tester.enterText(collected, '99999999999');
+    expect(tester.widget<TextField>(collected).controller!.text, '');
+    await tester.enterText(collected, '1,00,00,001');
+    await tester.pump();
+    expect(find.textContaining('Enter an amount up to'), findsOneWidget);
+    await tester.scrollUntilVisible(name, -150, scrollable: sheet);
+    await tester.enterText(name, 'Om Agro');
+    await tester.enterText(phone, '');
+    await tester.scrollUntilVisible(find.text('Save visit'), 150, scrollable: sheet);
+    expect(save(), isNull, reason: 'the amount is still too high');
+    await tester.ensureVisible(collected);
+    await tester.enterText(collected, '1,500.50');
+    await tester.pump();
+    await tester.scrollUntilVisible(find.text('Save visit'), 150, scrollable: sheet);
+    expect(save(), isNotNull);
+    expect(repo.logged, isEmpty);
   });
 
   testWidgets('a session opens on its map and numbered stops', (tester) async {

@@ -3,6 +3,9 @@ import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/parse.dart';
+import '../analytics/models.dart';
+
 /// Field sales data, mirroring src/services/fieldSalesService.ts field for
 /// field — the web and this app read and write the same documents.
 
@@ -584,27 +587,49 @@ class SalesAchieved {
   const SalesAchieved({required this.invoice, required this.payment});
   final double invoice;
 
-  /// Null for a rep: customers' payment records are readable by admins only.
+  /// Null when the rules keep customers' payments from this rep.
   final double? payment;
 }
 
 /// The part of [byRetailer] (rupees per retailer id) that counts for [rep]:
-/// their assigned retailers and everyone in their assigned districts. The same
-/// rule as the web's Sales Targets and Team Performance pages.
+/// their assigned retailers and everyone in their assigned districts. A blank
+/// district matches nobody. The same rule as the web's salesAchieved.ts.
 double repShare(Rep rep, Map<String, String> retailerDistricts,
     Map<String, double> byRetailer) {
   final ids = rep.assignedRetailers.toSet();
-  final districts = {for (final d in rep.assignedDistricts) d.toLowerCase()};
+  final districts = {
+    for (final d in rep.assignedDistricts)
+      if (d.trim().isNotEmpty) d.trim().toLowerCase()
+  };
   var total = 0.0;
   for (final e in byRetailer.entries) {
     final district = retailerDistricts[e.key];
     if (district == null) continue; // not a customer of this business
-    if (ids.contains(e.key) || districts.contains(district.toLowerCase())) {
+    if (ids.contains(e.key) || districts.contains(district.trim().toLowerCase())) {
       total += e.value;
     }
   }
   return total;
 }
+
+/// A payment as the targets count it: the month (YYYY-MM) and rupees.
+typedef MonthPayment = (String, double);
+
+/// Payments the web saves with "mark paid" carry no payment date, so the day
+/// they were entered is used. An unreadable date counts in no month.
+MonthPayment monthPayment(Map<String, dynamic> d) {
+  final day =
+      recordBusinessDay(d['paymentDate']) ?? recordBusinessDay(d['createdAt']);
+  return (day == null ? '' : isoDay(day).substring(0, 7), dbl(d['amount']));
+}
+
+Map<String, double> paidByRetailer(
+        Map<String, List<MonthPayment>> payments, String month) =>
+    {
+      for (final e in payments.entries)
+        e.key: round2(e.value.fold<double>(
+            0, (t, p) => p.$1 == month ? t + p.$2 : t))
+    };
 
 // ── Reports ─────────────────────────────────────────────────────────────────
 /// A period in numbers, from one rep's own records.

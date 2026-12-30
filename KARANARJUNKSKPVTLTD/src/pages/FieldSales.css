@@ -116,3 +116,4 @@
 .fs-att-list > li { padding: 0.55rem 0; border-top: 1px solid var(--surface-border); }
 .fs-stops { margin: 0.2rem 0 0.4rem; padding-left: 1rem; list-style: none; color: var(--text-primary); }
 .fs-stops span { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.fs-field-error { color: var(--danger); font-size: 0.78rem; font-weight: 500; }

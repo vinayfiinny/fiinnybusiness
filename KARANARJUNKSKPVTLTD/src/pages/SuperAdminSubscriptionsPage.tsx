@@ -1894,7 +1894,7 @@ export default function SuperAdminSubscriptionsPage() {
                                                     </td>
                                                     <td style={{ ...tdStyle, color: 'var(--text-secondary)' }}>
                                                         <div>{tk.userName}</div>
-                                                        <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>{tk.userEmail}</div>
+                                                        <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>{[tk.userRole, tk.userEmail].filter(Boolean).join(' · ')}</div>
                                                     </td>
                                                     <td style={tdStyle}><span style={{ ...badgeBase, background: pr.bg, color: pr.fg }}>{pr.label}</span></td>
                                                     <td style={tdStyle}><span style={{ ...badgeBase, background: st.bg, color: st.fg }}>{st.label}</span></td>
@@ -2850,9 +2850,10 @@ function SupportTicketModal({
                     <div>
                         <div style={jobFieldLabel}>Raised by</div>
                         <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.9rem' }}>{ticket.userName}</div>
-                        <a href={`mailto:${ticket.userEmail}`} style={{ fontSize: '0.78rem', color: 'var(--primary-light)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                        {ticket.userRole && <div className="text-xs">{ticket.userRole}</div>}
+                        {ticket.userEmail && <a href={`mailto:${ticket.userEmail}`} style={{ fontSize: '0.78rem', color: 'var(--primary-light)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                             <Mail size={12} /> {ticket.userEmail}
-                        </a>
+                        </a>}
                     </div>
                 </div>
 
