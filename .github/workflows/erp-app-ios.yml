@@ -1,7 +1,10 @@
 name: ERP App iOS
 
 # Builds the KrishiDukan ERP iPhone app and sends it to TestFlight.
-# Run it by hand: GitHub -> Actions -> "ERP App iOS" -> Run workflow.
+# Run it by hand: GitHub -> Actions -> "ERP App iOS" -> Run workflow. GitHub shows
+# that button only once this file is on main; until then a push of the iPhone
+# project to the branch below starts it. Such a run uploads if the app exists in
+# App Store Connect, and otherwise only builds; re-run it once the app is there.
 #
 # The first job runs on Linux: it tests the app and checks the Apple account, so
 # a problem shows in minutes instead of after a long wait for a Mac.
@@ -17,6 +20,11 @@ on:
         description: "Upload to TestFlight. Untick to only build the IPA."
         type: boolean
         default: true
+  push:
+    branches: [ feat/field-sales-sessions ]
+    paths:
+      - ".github/workflows/erp-app-ios.yml"
+      - "KARANARJUNKSKPVTLTD/krishidukan_erp_app/ios/**"
 
 permissions:
   contents: read
@@ -29,7 +37,6 @@ env:
   APPLE_KEY_ID: ${{ secrets.KRISHIDUKAAN_APPLE_KEY_ID }}
   APPLE_ISSUER_ID: ${{ secrets.KRISHIDUKAAN_APPLE_ISSUER_ID }}
   APPLE_API_KEY_BASE64: ${{ secrets.KRISHIDUKAAN_APPLE_API_KEY_BASE64 }}
-  TESTFLIGHT: ${{ inputs.testflight }}
   FLUTTER_VERSION: 3.47.9 # as in the Android builds
 
 jobs:
@@ -37,10 +44,15 @@ jobs:
     if: github.repository == 'vinayfiinny/fiinnybusiness'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      app: ${{ steps.apple.outputs.app }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Apple account
+        id: apple
+        env:
+          UPLOAD_ASKED: ${{ inputs.testflight }}
         run: |
           python3 -m venv "$RUNNER_TEMP/py"
           "$RUNNER_TEMP/py/bin/pip" install --quiet "pyjwt[crypto]==2.10.1" "requests==2.32.3"
@@ -125,7 +137,7 @@ jobs:
 
       - name: Build
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ inputs.version || '2.1.4' }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Write the version like 2.1.4"; exit 1; }
@@ -144,7 +156,7 @@ jobs:
           retention-days: 7
 
       - name: Upload to TestFlight
-        if: inputs.testflight
+        if: needs.check.outputs.app == 'true' && (github.event_name == 'push' || inputs.testflight)
         run: |
           set -euo pipefail
           # altool looks for the key in this folder.

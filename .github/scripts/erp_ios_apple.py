@@ -84,9 +84,14 @@ def profile(bundle_id, path):
 identifier = bundle()
 if sys.argv[1] == "profile":
     profile(identifier, sys.argv[2])
-elif app_exists():
-    print("The app exists in App Store Connect.")
-elif os.environ.get("TESTFLIGHT") == "true":
-    sys.exit(f"::error::Create the app first: App Store Connect > Apps > + > New App, bundle ID {BUNDLE_ID}.")
 else:
-    print("::warning::The app is not in App Store Connect yet, so this build cannot be uploaded.")
+    there = app_exists()
+    with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+        f.write(f"app={str(there).lower()}\n")
+    if there:
+        print("The app exists in App Store Connect.")
+    else:
+        todo = f"Create the app first: App Store Connect > Apps > + > New App, bundle ID {BUNDLE_ID}."
+        if os.environ.get("UPLOAD_ASKED") == "true":
+            sys.exit("::error::" + todo)
+        print("::warning::This build will not be uploaded. " + todo)
