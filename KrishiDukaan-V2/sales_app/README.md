@@ -122,6 +122,8 @@ GitHub Actions has a **Sales App APK** workflow. It runs when the sales app or
 workflow changes are pushed to `main` or `feat/courier-automation-uat`, and can
 also be started from the Actions tab. Download `app-release.apk` from the run's
 `sales-app-apk-<run number>` artifact. The artifact is kept for 30 days.
+For Google Play, start it by hand with **artifact = aab** and upload the
+`app-release.aab` from `sales-app-aab-<run number>`.
 
 The workflow uses the release keystore when all four repository secrets are
 present: `ANDROID_KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and

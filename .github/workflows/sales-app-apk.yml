@@ -2,6 +2,14 @@ name: Sales App APK
 
 on:
   workflow_dispatch:
+    inputs:
+      artifact:
+        description: "APK for testing or AAB for Google Play"
+        type: choice
+        default: apk
+        options:
+          - apk
+          - aab
   push:
     branches:
       - main
@@ -11,7 +19,7 @@ on:
       - .github/workflows/sales-app-apk.yml
 
 concurrency:
-  group: sales-app-apk-${{ github.ref }}
+  group: sales-app-apk-${{ github.ref }}-${{ inputs.artifact || 'apk' }}
   cancel-in-progress: true
 
 jobs:
@@ -20,6 +28,9 @@ jobs:
     # in arjunfiinny/fiinnybusiness it is skipped, not failed.
     if: github.repository == 'vinayfiinny/fiinnybusiness'
     runs-on: ubuntu-latest
+    env:
+      # A push always builds the APK.
+      ARTIFACT: ${{ inputs.artifact || 'apk' }}
     defaults:
       run:
         working-directory: KrishiDukaan-V2/sales_app
@@ -38,7 +49,8 @@ jobs:
           cache: true
 
       # If the release key is configured, sign with it so this APK can update
-      # existing installs. Otherwise Gradle uses the app's debug signing key.
+      # existing installs. Otherwise Gradle uses the app's debug signing key,
+      # which Google Play refuses, so a Play bundle needs the release key.
       - name: Configure release signing
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -55,6 +67,9 @@ jobs:
               echo "keyPassword=$KEY_PASSWORD"
             } > android/key.properties
             echo 'Release signing configured.'
+          elif [ "$ARTIFACT" = aab ]; then
+            echo '::error::Set all release signing secrets to build a Play bundle.'
+            exit 1
           else
             echo 'Release signing secrets not configured; using debug signing for this APK.'
           fi
@@ -69,15 +84,20 @@ jobs:
       # Every build gets its own number (100 + the run number) and carries its
       # commit. Support reads both in the admin's App updates page; two builds
       # must never look the same.
-      - name: Build release APK
+      - name: Build Android release
         run: |
-          flutter build apk --release \
+          set -- --release \
             --build-number "$((100 + GITHUB_RUN_NUMBER))" \
             --dart-define="GIT_SHA=${GITHUB_SHA::8}"
+          if [ "$ARTIFACT" = aab ]; then
+            flutter build appbundle "$@"
+          else
+            flutter build apk "$@"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: sales-app-apk-${{ github.run_number }}
-          path: KrishiDukaan-V2/sales_app/build/app/outputs/flutter-apk/app-release.apk
+          name: ${{ format('sales-app-{0}-{1}', env.ARTIFACT, github.run_number) }}
+          path: KrishiDukaan-V2/sales_app/build/app/outputs/${{ env.ARTIFACT == 'aab' && 'bundle/release/app-release.aab' || 'flutter-apk/app-release.apk' }}
           if-no-files-found: error
           retention-days: 30

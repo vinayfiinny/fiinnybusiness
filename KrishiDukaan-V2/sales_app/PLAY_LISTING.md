@@ -53,7 +53,7 @@ ABOUT PERMISSIONS
 
 Location is required, not optional. Recording where field work took place is the entire point of the app, so starting a day, logging a visit and marking attendance each need location access.
 
-Location is read only at the moment you perform one of those actions, and only while the app is open. The app does not request background location and does not follow your device continuously, outside working hours, or when it is closed.
+While your working day is open, the app also records your location about every 15 minutes, even when the app is in the background, so the day's route and distance can be worked out. A notification is shown while this is happening. Recording stops when you end your day, and nothing is recorded outside an open day.
 
 Camera and photo access are used only to attach a bill image to an expense claim.
 
@@ -86,6 +86,7 @@ purposes; the policy (section 5 and 9) points staff at their administrator.
 | **Photos and videos → Photos** | Yes | No | Optional | App functionality |
 | **Financial info → Other financial info** (expense amounts) | Yes | No | Optional | App functionality |
 | **App activity → Other actions** (visits, attendance) | Yes | No | Required | App functionality |
+| **Device or other IDs** (a random install ID, saved with the app version, phone model and Android version) | Yes | No | Required | App functionality (support) |
 
 Security practices to declare:
 
@@ -98,11 +99,16 @@ Play asks whether collection is required or optional. It is **required** here:
 the app refuses to start a day, log a visit or mark attendance without a fix.
 Declaring it optional would contradict the app's behaviour.
 
+### Background location must be declared
+
+The manifest requests `ACCESS_BACKGROUND_LOCATION` and a location foreground
+service: while a day is open the app records a point about every 15 minutes
+(`lib/core/services/route_tracker.dart`). Declare it in Play Console under
+**App content**. Google reviews this separately, which takes longer, and expects
+the app to explain the use on screen before it asks for the permission.
+
 ### What you do NOT need to declare
 
-- **No background location.** The manifest requests only foreground
-  `ACCESS_FINE_LOCATION`. Declaring background location triggers a separate and
-  much slower Play review, and would be inaccurate.
 - **No advertising ID**, no analytics SDK, no third-party ad networks.
 
 ---
