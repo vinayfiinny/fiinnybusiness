@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show appFlavor;
 
 /// The name and logo for the selected build flavor. The Dart defines also
@@ -13,8 +14,13 @@ abstract final class Brand {
   static const shortName = String.fromEnvironment('BRAND_SHORT',
       defaultValue: _agrimass ? 'Agrimass' : 'KaranArjun');
 
-  /// Names this app in the installed-version records (install_info.dart).
-  static const appId = _agrimass ? 'erp-agrimass' : 'erp-karanarjun';
+  /// Names this app in the installed-version records (install_info.dart). The
+  /// iPhone app is listed apart: its build numbers are its own.
+  static String get appId => _agrimass
+      ? 'erp-agrimass'
+      : defaultTargetPlatform == TargetPlatform.iOS
+          ? 'erp-ios'
+          : 'erp-karanarjun';
 
   /// The logo shown on the login screen and in the app.
   static const logoAsset = String.fromEnvironment('BRAND_LOGO',

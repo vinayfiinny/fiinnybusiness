@@ -41,6 +41,7 @@ export interface TicketClient {
 
 const APP_NAMES: Record<string, string> = {
     'erp-karanarjun': 'KaranArjun ERP app',
+    'erp-ios': 'KrishiDukan ERP iPhone app',
     'erp-agrimass': 'Agrimass app',
     web: 'Website',
 };

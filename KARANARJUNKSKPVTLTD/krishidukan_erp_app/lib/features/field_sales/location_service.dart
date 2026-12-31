@@ -110,8 +110,9 @@ class LocationService {
   /// Route points while the day is open: at least 100 m and 1 minute apart.
   /// On Android a foreground service, with its notification, keeps them coming
   /// while the phone is locked or another app is open. It is started from this
-  /// screen, so "while using the app" permission is enough. Closing the app
-  /// stops it; opening Field Sales again resumes it.
+  /// screen, so "while using the app" permission is enough. iPhones do the same
+  /// and show the blue location mark. Closing the app stops it; opening Field
+  /// Sales again resumes it.
   Stream<GeoFix> track() {
     // Plain operators, not async*: cancelling must stop the GPS at once.
     DateTime? last;
@@ -129,8 +130,15 @@ class LocationService {
                       enableWakeLock: true,
                       setOngoing: true,
                     ))
-                : const LocationSettings(
-                    accuracy: LocationAccuracy.high, distanceFilter: 100))
+                : defaultTargetPlatform == TargetPlatform.iOS
+                    ? AppleSettings(
+                        accuracy: LocationAccuracy.high,
+                        distanceFilter: 100,
+                        pauseLocationUpdatesAutomatically: false,
+                        allowBackgroundLocationUpdates: true,
+                        showBackgroundLocationIndicator: true)
+                    : const LocationSettings(
+                        accuracy: LocationAccuracy.high, distanceFilter: 100))
         .where((p) {
       if (p.isMocked || _fix(p).accuracy! > maxTrackAccuracyM) return false;
       final now = DateTime.now();

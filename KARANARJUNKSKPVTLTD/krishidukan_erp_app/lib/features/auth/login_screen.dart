@@ -1,5 +1,4 @@
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -230,9 +229,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               )
                             : const Text('Sign in'),
                       ),
-                      // Google sign-in needs a web client ID that only the
-                      // mobile builds carry, so it is hidden in the browser.
-                      if (!kIsWeb) ...[
+                      if (googleSignInOffered) ...[
                         const SizedBox(height: 18),
                         Row(
                           children: [

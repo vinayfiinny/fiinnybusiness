@@ -51,9 +51,9 @@ class InstallInfo {
         'os': _clip(os, 40),
       };
 
-  /// Null where the app has no installed build to report (web, iOS for now).
+  /// Null where the app has no installed build to report (web).
   static Future<InstallInfo?> read() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    if (kIsWeb) return null;
     try {
       final m = await _channel.invokeMapMethod<String, Object?>('read');
       final id = m?['installId'], version = m?['version'], build = m?['build'];
@@ -117,7 +117,7 @@ class InstallReporter {
     );
   }
 
-  /// "erp-karanarjun", "erp-agrimass" or "kd-sales".
+  /// "erp-karanarjun", "erp-ios", "erp-agrimass" or "kd-sales".
   final String app;
   final InstallWrite _save;
   final InstallWrite _update;

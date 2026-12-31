@@ -1,10 +1,16 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../core/roles.dart';
 import 'install_watcher.dart';
+
+/// Android only. The web has no client ID for it, and on iPhone Apple asks apps
+/// that offer Google sign-in to offer a second such service beside it.
+bool get googleSignInOffered =>
+    !kIsWeb && defaultTargetPlatform != TargetPlatform.iOS;
 
 final firebaseAuthProvider = Provider((_) => FirebaseAuth.instance);
 final firestoreProvider = Provider((_) => FirebaseFirestore.instance);
@@ -154,6 +160,7 @@ class AuthRepository {
     final uid = _auth.currentUser?.uid;
     if (uid != null) await beforeSignOut?.call(uid);
     await _auth.signOut();
+    if (!googleSignInOffered) return;
     try {
       await GoogleSignIn().signOut();
     } catch (_) {
