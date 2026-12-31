@@ -1,0 +1,59 @@
+name: ERP App iOS
+
+# Builds the KrishiDukan ERP iPhone app and sends it to TestFlight.
+# The first job runs on Linux and only reads the Apple account, so a missing
+# app or profile shows at once instead of after a long wait for a Mac.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ feat/field-sales-sessions ]
+    paths:
+      - ".github/workflows/erp-app-ios.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  apple:
+    if: github.repository == 'vinayfiinny/fiinnybusiness'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        account: [ krishidukan, fiinny ]
+    steps:
+      - name: Read the Apple account
+        env:
+          KEY_ID: ${{ matrix.account == 'krishidukan' && secrets.KRISHIDUKAAN_APPLE_KEY_ID || secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ matrix.account == 'krishidukan' && secrets.KRISHIDUKAAN_APPLE_ISSUER_ID || secrets.ASC_ISSUER_ID }}
+          KEY_P8: ${{ matrix.account == 'krishidukan' && secrets.KRISHIDUKAAN_APPLE_API_KEY_BASE64 || secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          pip install --quiet "pyjwt[crypto]==2.10.1" requests
+          python3 - <<'PY'
+          import base64, os, time, jwt, requests
+          token = jwt.encode(
+              {"iss": os.environ["ISSUER_ID"], "iat": int(time.time()),
+               "exp": int(time.time()) + 600, "aud": "appstoreconnect-v1"},
+              base64.b64decode(os.environ["KEY_P8"]), algorithm="ES256",
+              headers={"kid": os.environ["KEY_ID"]})
+          def get(path):
+              r = requests.get("https://api.appstoreconnect.apple.com/v1/" + path,
+                               headers={"Authorization": "Bearer " + token}, timeout=30)
+              if not r.ok:
+                  print(path.split("?")[0], "->", r.status_code, [e.get("code") for e in r.json().get("errors", [])])
+                  return []
+              return r.json()["data"]
+          for a in get("apps?limit=100&fields[apps]=name,bundleId"):
+              print("app:", a["attributes"]["name"], "|", a["attributes"]["bundleId"])
+          for b in get("bundleIds?limit=200&fields[bundleIds]=name,identifier,platform,seedId"):
+              t = b["attributes"]
+              print("bundle id:", t["identifier"], "|", t["platform"], "| team", t["seedId"])
+          for p in get("profiles?limit=200&fields[profiles]=name,profileType,profileState,expirationDate"):
+              t = p["attributes"]
+              print("profile:", t["name"], "|", t["profileType"], "|", t["profileState"], "|", t["expirationDate"][:10])
+          for c in get("certificates?limit=100&fields[certificates]=certificateType,expirationDate"):
+              t = c["attributes"]
+              print("certificate:", t["certificateType"], "|", t["expirationDate"][:10])
+          PY
