@@ -1,6 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
@@ -10,6 +10,7 @@ import '../../../core/providers/locale_provider.dart';
 import '../../../core/models/staff_session.dart';
 import '../../../core/models/user_model.dart';
 import '../../../core/providers/user_provider.dart';
+import '../../../core/services/install_tracker.dart';
 import '../../../core/widgets/app_brand_icon.dart';
 import '../../../core/widgets/app_top_bar.dart';
 import '../../dashboard/providers/dashboard_provider.dart';
@@ -466,7 +467,7 @@ class _ProfileBody extends ConsumerWidget {
         // Logout
         OutlinedButton.icon(
           onPressed: () async {
-            await FirebaseAuth.instance.signOut();
+            await InstallTracker.signOut();
             if (context.mounted) context.go('/');
           },
           icon: const Icon(Icons.logout, color: AppColors.error),
@@ -513,13 +514,32 @@ class _ProfileBody extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 8),
+        // Tapping copies the version and phone model, which support asks for.
         Center(
-          child: Text(
-            ref.watch(appVersionProvider).maybeWhen(
-                  data: (v) => 'KrishiDukan v$v',
-                  orElse: () => 'KrishiDukan',
-                ),
-            style: AppTextStyles.caption,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () async {
+              final info = await ref.read(installInfoProvider.future);
+              if (info == null) return;
+              await Clipboard.setData(
+                  ClipboardData(text: info.describe('KrishiDukan')));
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(isHindi
+                    ? 'वर्शन की जानकारी कॉपी हो गई। इसे सपोर्ट को भेजें।'
+                    : 'Version details copied. Send them to support.'),
+              ));
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Text(
+                ref.watch(appVersionProvider).maybeWhen(
+                      data: (v) => 'KrishiDukan v$v',
+                      orElse: () => 'KrishiDukan',
+                    ),
+                style: AppTextStyles.caption,
+              ),
+            ),
           ),
         ),
         const SizedBox(height: 80),

@@ -9,6 +9,7 @@ import 'core/providers/user_provider.dart';
 import 'core/router/app_router.dart';
 import 'core/services/activity_tracker.dart';
 import 'core/services/app_update_coordinator.dart';
+import 'core/services/install_tracker.dart';
 import 'core/services/notification_service.dart';
 
 class KrishiDukaanApp extends ConsumerStatefulWidget {
@@ -34,6 +35,7 @@ class _KrishiDukaanAppState extends ConsumerState<KrishiDukaanApp>
     // Initialize FCM when a logged-in user is first available
     ref.listenManual(currentUserProvider, (_, next) {
       final user = next.value;
+      InstallTracker.userChanged(user);
       if (user != null && user.phone.isNotEmpty) {
         // Activity signal (DAU/MAU/retention). Throttled to ~1 write/user/day
         // and best-effort — never blocks anything.
@@ -60,7 +62,10 @@ class _KrishiDukaanAppState extends ConsumerState<KrishiDukaanApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) AppUpdateCoordinator.onResumed();
+    if (state == AppLifecycleState.resumed) {
+      AppUpdateCoordinator.onResumed();
+      InstallTracker.resumed();
+    }
   }
 
   @override

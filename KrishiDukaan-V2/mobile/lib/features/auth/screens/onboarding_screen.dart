@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
+import '../../../core/services/install_tracker.dart';
 import '../../../core/widgets/loading_overlay.dart';
 import '../../../core/widgets/app_brand_icon.dart';
 import '../../../core/utils/phone_utils.dart';
@@ -157,7 +158,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       ),
     );
     if (confirmed != true) return;
-    await FirebaseAuth.instance.signOut();
+    await InstallTracker.signOut();
     if (mounted) context.go('/login');
   }
 

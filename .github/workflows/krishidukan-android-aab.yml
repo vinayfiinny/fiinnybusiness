@@ -53,7 +53,8 @@ jobs:
       - name: Build unsigned production bundle
         env:
           KRISHIDUKAN_UNSIGNED_BUNDLE: 'true'
-        run: flutter build appbundle --release --flavor prod
+        # The commit shows in the admin's Installed versions list.
+        run: flutter build appbundle --release --flavor prod --dart-define="GIT_SHA=${GITHUB_SHA::8}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: krishidukan-android-intermediate-unsigned

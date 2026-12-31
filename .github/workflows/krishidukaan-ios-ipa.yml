@@ -11,6 +11,10 @@ on:
         description: "iOS version (e.g. 2.4.5). Leave empty to reuse the version of the latest TestFlight build."
         required: false
         default: ""
+      testflight:
+        description: "Upload to TestFlight. Untick to only build the IPA."
+        type: boolean
+        default: true
   push:
     branches: [ main, release/arjun-main ]
     paths:
@@ -289,6 +293,7 @@ jobs:
           flutter build ipa --release \
             --build-name "$IOS_VERSION" \
             --build-number "$BUILD_NUMBER" \
+            --dart-define="GIT_SHA=${GITHUB_SHA::8}" \
             --export-options-plist ios/ExportOptions.plist
           ls -lah build/ios/ipa || true
           ls -lah build/ios/archive || true
@@ -320,7 +325,7 @@ jobs:
           retention-days: 7
 
       - name: Upload to TestFlight
-        if: ${{ success() }}
+        if: ${{ success() && (github.event_name != 'workflow_dispatch' || inputs.testflight) }}
         env:
           PILOT_DISABLE_IMPLICIT_TEAM_SELECTION: "true"
         shell: bash
@@ -335,7 +340,7 @@ jobs:
             --skip_waiting_for_build_processing
 
       - name: Notify Slack (Success)
-        if: ${{ success() && env.SLACK_WEBHOOK_URL != '' }}
+        if: ${{ success() && env.SLACK_WEBHOOK_URL != '' && (github.event_name != 'workflow_dispatch' || inputs.testflight) }}
         uses: slackapi/slack-github-action@v1.24.0
         with:
           payload: |
