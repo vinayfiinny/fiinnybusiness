@@ -1583,7 +1583,7 @@ service cloud.firestore {
 
     // ─── appInstalls/{uid}_{installId} — installed app versions ──────────────
     // Which build a person has on each phone, written by the app at most once a
-    // day (sales_app core/services/install_info.dart). People write only their
+    // day (core/services/install_info.dart in sales_app and mobile). People write only their
     // own phones; the admin's App updates page reads them.
     function installText(v) { return v is string && v.size() <= 120; }
     function validAppInstall(d, docId) {

@@ -139,7 +139,7 @@ export function InstalledVersions() {
           <h2 className="text-xl font-black text-on-surface">Installed versions</h2>
           <p className="mt-1 text-sm text-on-surface-variant">
             Which build each person has on each phone. A phone reports once a day when the app is opened, and right after an
-            update. For now this covers the Sales app; the KrishiDukan app joins with its next release.
+            update. KrishiDukan app users appear once they update to 2.4.7 or later.
           </p>
         </div>
         <button type="button" className={button} disabled={!current} onClick={() => setAttempt((n) => n + 1)}>

@@ -220,6 +220,8 @@ async function deleteAllUserData(db: Db, phone: string | null, uid: string) {
     if (!snap) continue;
     for (const d of snap.docs) miscRefs.push(d.ref);
   }
+  // Which app version this person had on each phone (sales and shop apps).
+  miscRefs.push(...(await refsWhere(db, "appInstalls", "userId", uid)));
   result.miscDeleted = await deleteRefs(db, miscRefs);
 
   // ── 11. Subcollection mirrors ────────────────────────────────────────────

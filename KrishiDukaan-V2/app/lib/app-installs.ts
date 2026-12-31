@@ -1,7 +1,7 @@
 /**
  * Installed app versions: `appInstalls/{uid}_{installId}`, one record per person
  * per phone, written by the app at most once a day
- * (sales_app/lib/core/services/install_info.dart). The ERP keeps the same
+ * (install_info.dart in sales_app and mobile). The ERP keeps the same
  * records in its own project.
  */
 export const APP_INSTALLS = "appInstalls";
@@ -29,7 +29,12 @@ export type AppInstall = {
   signedOutAt?: unknown;
 };
 
-const APP_NAMES: Record<string, string> = { "kd-sales": "Sales app", "kd-shop": "KrishiDukan app" };
+/** The two stores number their versions separately, so each is its own app. */
+const APP_NAMES: Record<string, string> = {
+  "kd-sales": "Sales app",
+  "kd-android": "KrishiDukan Android",
+  "kd-ios": "KrishiDukan iPhone",
+};
 export const appName = (id: string) => APP_NAMES[id] ?? id;
 
 export const versionLabel = (v: { version: string; build: number }) => `${v.version} (${v.build})`;
