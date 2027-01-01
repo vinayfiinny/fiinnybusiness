@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:krishidukan_erp/app/theme.dart';
+import 'package:krishidukan_erp/core/brand.dart';
 import 'package:krishidukan_erp/core/install_info.dart';
 import 'package:krishidukan_erp/features/auth/install_watcher.dart';
 import 'package:krishidukan_erp/features/support/support_models.dart';
@@ -124,7 +125,7 @@ void main() {
         userRole: 'sales',
         install: install);
     expect(doc(_phone)['client'], {
-      'app': 'erp-karanarjun',
+      'app': Brand.appId,
       'version': '2.1.4',
       'build': 142,
       'commit': 'a1b2c3d4',

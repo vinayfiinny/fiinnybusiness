@@ -9,6 +9,7 @@ void main() {
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
   test('the iPhone app is counted apart from the Android app', () {
+    if (appFlavor == 'agrimass') return; // that brand has no iPhone app
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     expect(Brand.appId, 'erp-ios');
     // firestore.rules (validAppInstall) accepts only names of this shape.

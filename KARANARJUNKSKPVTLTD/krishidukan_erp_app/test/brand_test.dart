@@ -15,6 +15,7 @@ void main() {
     expect(Brand.name, 'KrishiDukan ERP');
     expect(Brand.shortName, 'KaranArjun');
     expect(Brand.logoAsset, 'assets/icons/app_icon.png');
+    expect(Brand.appId, 'erp-karanarjun');
   });
 
   test('the Agrimass brand files are complete and consistent', () {
@@ -56,5 +57,6 @@ void main() {
     expect(Brand.name, 'Agrimass');
     expect(Brand.shortName, 'Agrimass');
     expect(Brand.logoAsset, agrimassIcon);
+    if (appFlavor == 'agrimass') expect(Brand.appId, 'erp-agrimass');
   });
 }
